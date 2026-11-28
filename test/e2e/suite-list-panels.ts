@@ -23,7 +23,8 @@ import { runCompiler, ScratchHome } from './cli';
 import { LIST_PANEL_TITLES, restoring } from './commands-panel';
 import { FixtureError, FixtureProof, readTree, sameTree } from './fixtures';
 import {
-  answerFolderDialog, Chooser, chooser, closeChooser, dialogsSeen, drawnDialog, DrawnDialog, EDITOR_CANCEL, enterIntoDialog, openFolderHere, pickersSeen, pressChooserButton, takeChooserRow, ToastLedger, waitChooser,
+  answerFolderDialog, Chooser, chooser, closeChooser, dialogsSeen, drawnDialog, DrawnDialog, EDITOR_CANCEL, enterIntoDialog, openFolderHere, OUTPUT_DIALOG, OVERLAY_DIRECTORY_DIALOG, pickersSeen,
+  pressChooserButton, takeChooserRow, ToastLedger, waitChooser,
 } from './levels';
 import { referenceAnswer } from './reference';
 import { nameTheDefault, ScratchRegistry } from './registry';
@@ -126,12 +127,12 @@ const NAME_QUESTION = { title: HEAD_ROW_QUESTIONS.pluginAdd ?? '', closing: 'The
 const UNPUBLISHED_PLUGIN = 'no-plugin-is-published-under-this-name';
 
 // The questions generating Plugin entities asks: the scope, each file dialog by
-// its title and the one button it is accepted with, and the confirmation.
+// its title and the one button it is accepted with, and the confirmation. The
+// two folder dialogs are declared in levels.ts, beside the helper that answers
+// them.
 const SCOPE_QUESTION = { title: HEAD_ROW_QUESTIONS.pluginEntities ?? '', placeholder: 'Which plugins to generate an entity for' };
 const ARTIFACT_DIALOG = { title: 'Aggrega: the plugin artifact to generate from', accept: 'Generate from this' };
 const OVERLAY_FILE_DIALOG = { title: 'Aggrega: the authored overlay for this plugin', accept: 'Merge this overlay' };
-const OVERLAY_DIRECTORY_DIALOG = { title: 'Aggrega: the directory holding the authored overlays', accept: 'Merge this overlay' };
-const OUTPUT_DIALOG = { title: 'Aggrega: the directory to write the entities under', accept: 'Write here' };
 const generationConsent = (dir: string): string => `Write Plugin entities under ${dir}?`;
 const GENERATION_DETAIL = 'Each entity is written at a path derived from its plugin’s type, name and version, so an entity already there for that same plugin and version is replaced. Nothing else under the directory is touched.';
 

@@ -12,12 +12,13 @@ import { need, Unreachable } from './checks';
 import { runCompiler } from './cli';
 import { ABSENCE_MS, drawnPanel, DrawnPanel, lines } from './commands-panel';
 import { WebviewDocument } from './drivers';
+import { answerFolderDialog, OUTPUT_DIALOG, OVERLAY_DIRECTORY_DIALOG, waitChooser } from './levels';
 import { referenceAnswer } from './reference';
 import { capture, closeAllEditors, open, ready, run, save, send, SuiteContext, theServer } from './suite-context';
 import { entityNames, pressViewAction } from './suite-storefront';
 import {
   centre, commandsPanel, describeRowMenu, dialog, documentWith, guard, holds, observeWorkbench, operationButtons, pickQuickInputRow, pressDialogButton, pressIn,
-  pressMenuItem, pressOperation, pressPanelAction, pressToastButton, quickInput, rowMenu, RUNNING, selectorRows, sleep, standsStill, toasts,
+  pressMenuItem, pressOperation, pressPanelAction, pressToastButton, rowMenu, RUNNING, selectorRows, sleep, standsStill, toasts,
   toastsGone, toastsSince, treeRows, until, waitQuickInput, waitStatus, waitToast,
 } from './workbench';
 
@@ -899,28 +900,18 @@ const EVERY_EMBEDDED_PLUGIN = 'Every plugin built into the compiler';
 // generateEntities runs Generate entities for real, pressed where it is drawn —
 // the head of the Plugins panel: every plugin built into the compiler, chosen
 // from the list the press opens, the given overlay directory, the given output
-// directory, and the confirmation answered Write. It returns the $ line it
-// wrote.
+// directory, and the confirmation answered Write. Each folder dialog is waited
+// for by its own title and answered as every folder dialog in the suite is. It
+// returns the $ line it wrote.
 async function generateEntities(ctx: SuiteContext, overlays: string, outDir: string): Promise<string> {
   const mark = ctx.out.mark();
   await run(ctx, 'aggrega.plugins.focus');
   await pressPanelAction(ctx.d, 'Plugins', GENERATE_ROW_LABEL);
   await waitQuickInput(ctx.d, 'the choice of what the generation covers', (q) => q.rows.some((r) => r.label === EVERY_EMBEDDED_PLUGIN), 15000);
   await pickQuickInputRow(ctx.d, EVERY_EMBEDDED_PLUGIN);
-  // The choice is itself a list titled as the dialogs after it are, so it is
-  // seen to close before the first dialog is looked for — otherwise the wait
-  // below could take the closing list for the dialog and type into it.
-  await until('the choice of what the generation covers closing', 5000, () => quickInput(ctx.d),
-    (q) => q === null || !q.rows.some((r) => r.label === EVERY_EMBEDDED_PLUGIN));
-  for (const [what, dir] of [['the overlay directory', overlays], ['the output directory', outDir]] as const) {
-    await waitQuickInput(ctx.d, `the dialog for ${what}`, (q) => q.title !== '' && q.title.startsWith('Aggrega:'), 15000);
-    await ctx.d.press('Control+a');
-    await ctx.d.type(`${dir}/`);
-    await sleep(500);
-    await ctx.d.press('Enter');
-    await sleep(800);
-    const q = await ctx.d.workbench<boolean>(`(() => { const w = [...document.querySelectorAll('.quick-input-widget')].find((e) => e.style.display !== 'none' && e.getBoundingClientRect().height > 0); return !!w && ((w.querySelector('.quick-input-title') || {}).innerText || '').includes(${JSON.stringify(what === 'the overlay directory' ? 'overlay' : 'write')}); })()`);
-    if (q) { await ctx.d.press('Enter'); await sleep(800); }
+  for (const [folderDialog, dir] of [[OVERLAY_DIRECTORY_DIALOG, overlays], [OUTPUT_DIALOG, outDir]] as const) {
+    await waitChooser(ctx.d, `the dialog titled "${folderDialog.title}"`, (q) => q.title === folderDialog.title, 15000);
+    await answerFolderDialog(ctx.d, dir, folderDialog.accept);
   }
   const d = await until('the confirmation', 15000, () => dialog(ctx.d), (v) => v !== null);
   need(d !== null && d.buttons.includes('Write'), `the confirmation draws no Write button: ${JSON.stringify(d)}`);

@@ -744,6 +744,11 @@ export const OPEN_DIALOG = { title: 'Aggrega: select a folder to open in this wi
 export const ADD_DIALOG = { title: 'Aggrega: select a folder to add to this window', accept: 'Add' } as const;
 export const CHOOSE_FOLDER_PLACEHOLDER = 'Aggrega: choose the folder to work in';
 
+// The two folder dialogs generating Plugin entities for every built-in plugin
+// asks, each by its title and the one button it is accepted with.
+export const OVERLAY_DIRECTORY_DIALOG = { title: 'Aggrega: the directory holding the authored overlays', accept: 'Merge this overlay' } as const;
+export const OUTPUT_DIALOG = { title: 'Aggrega: the directory to write the entities under', accept: 'Write here' } as const;
+
 export const NAME_PROMPT = 'Name for the new Release — leave empty for a placeholder';
 
 export const NO_WORKSPACE = 'Aggrega: no Aggrega workspace is available in this project. Open a Project folder holding .aggrega-config.yaml or a Release file, or create an Aggrega workspace.';
