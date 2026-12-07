@@ -102,6 +102,20 @@ function harness(options?: {
   return h as Harness;
 }
 
+// The exhausted-cascade account as the language server writes it today, copied
+// by hand from the daemon's trace and reason wording. The shape is not a
+// promise of the published reference, so this is a realistic fixture, not a
+// pinned copy of the daemon's bytes: the assertion below stays verbatim.
+const NO_RELEASE_REASON =
+  'Neither the build.authoring_release setting nor an .aggrega/active-release marker names a default Release, and the workspace holds no Release.';
+const NO_RELEASE_TRACE = [
+  'Aggrega: release-not-resolved cascade trace',
+  '  step 1 (build.authoring_release in .aggrega-config.yaml): not configured',
+  '  step 2 (.aggrega/active-release marker): not present',
+  '  step 3 (single-Release heuristic): zero Release files found in workspace',
+  '  step 4 (Aggregate-only fallback): operation requires Release context; fallback not applicable',
+].join('\n');
+
 describe('the editor\'s one selected Release', () => {
   it('holds nothing before a connection is established', () => {
     const h = harness();
@@ -126,8 +140,8 @@ describe('the editor\'s one selected Release', () => {
     const h = harness({
       activeRelease: () => Promise.resolve({
         release: '',
-        reason: 'no authoring_release configured; workspace contains 0 Release file(s)',
-        trace: 'Aggrega: cascade trace\n  step 1: not configured\n  step 2: not present',
+        reason: NO_RELEASE_REASON,
+        trace: NO_RELEASE_TRACE,
       }),
     });
 
@@ -135,17 +149,13 @@ describe('the editor\'s one selected Release', () => {
 
     assert.deepStrictEqual(h.selection.state(), {
       kind: 'none',
-      reason: 'no authoring_release configured; workspace contains 0 Release file(s)',
+      reason: NO_RELEASE_REASON,
     });
     assert.strictEqual(h.selection.current(), null);
     // The multi-line account is written through verbatim, line by line, and
     // never parsed: it is prose for a person, whose wording follows the
     // workspace reading itself.
-    assert.deepStrictEqual(h.logs, [
-      'Aggrega: cascade trace',
-      '  step 1: not configured',
-      '  step 2: not present',
-    ]);
+    assert.deepStrictEqual(h.logs, NO_RELEASE_TRACE.split('\n'));
   });
 
   it('reports the answer as unknown, not as none, when the server is not answering', async () => {
