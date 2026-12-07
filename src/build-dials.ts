@@ -87,16 +87,19 @@ export type BuildRequestParams =
   { release: string; outputParent?: string } & Record<typeof AUTO_PULL_DIAL, boolean>;
 
 // BuildPreviewRequestParams is exactly what a preview request carries: the
-// Release, and nothing else.
+// Release and, where the editor names one, the output parent a build sends.
 //
-// 🔴 THE ABSENCE IS THE POINT, AND THIS DECLARATION IS WHAT ENFORCES IT. A
-// composition annotated with this type cannot name a second key — the compiler
-// refuses the surplus member — so an adjustment reaching the preview is not a
-// mistake that has to be noticed in review. That is a stronger guarantee than
-// the answering side's own refusal, which is a backstop reached only after a
-// reader has already been told no.
+// 🔴 THE OUTPUT PARENT IS THE ONLY BUILD PARAMETER THAT REACHES IT, AND THE
+// ADJUSTMENT STAYS OUT. Resolving dependencies writes the lockfile; this request
+// reports what a build would write and writes none of it, so the two cannot both
+// be honoured and the compiler refuses the pairing. A composition annotated with
+// this type cannot name the adjustment — the compiler refuses the surplus member
+// — so one reaching the preview is not a mistake that has to be noticed in
+// review. The output parent is sent so the directory the preview names is the
+// one the build writes into.
 export interface BuildPreviewRequestParams {
   release: string;
+  outputParent?: string;
 }
 
 // buildParams composes a build request from the Release, the adjustments the
@@ -137,13 +140,22 @@ export function buildParams(
   return params;
 }
 
-// buildPreviewParams composes a preview request from the Release alone.
+// buildPreviewParams composes a preview request from the Release and the same
+// output parent the build beside it is sent.
 //
-// It takes no adjustments, and that is a property of the request rather than an
-// omission at this call: there is no argument for one to arrive through, so the
-// caller has nothing to forward and nothing to remember not to forward.
-export function buildPreviewParams(release: string): BuildPreviewRequestParams {
-  return { release };
+// It takes no adjustments: there is no argument for one to arrive through, so
+// the caller has nothing to forward and nothing to remember not to forward. The
+// output parent is REQUIRED, as on the build, so no call site composes a preview
+// without having answered where the build would write.
+export function buildPreviewParams(
+  release: string,
+  outputParent: string | null,
+): BuildPreviewRequestParams {
+  const params: BuildPreviewRequestParams = { release };
+  if (outputParent !== null) {
+    params.outputParent = outputParent;
+  }
+  return params;
 }
 
 // dialsTurnedOn narrows whatever was recorded to the adjustments this build

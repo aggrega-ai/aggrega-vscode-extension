@@ -40,6 +40,7 @@ const RULED_PARAMS_OFF = { release: RELEASE, autoPull: false };
 // RULED_PREVIEW_KEYS is every key a preview request may carry. One entry, and
 // the count is the assertion — see the clause that uses it.
 const RULED_PREVIEW_KEYS = ['release'];
+const RULED_PREVIEW_KEYS_WITH_PARENT = ['release', 'outputParent'];
 
 // NOWHERE is the destination argument for a build that names none: the editor
 // could not say where the reader is standing, so the request says nothing and
@@ -330,7 +331,7 @@ describe('where a build request says it writes', () => {
 });
 
 describe('what a preview request carries', () => {
-  it('🔴 CARRIES THE RELEASE AND NOTHING ELSE, asserted as an exact key set', () => {
+  it('🔴 CARRIES THE RELEASE AND NOTHING ELSE WHEN NO PARENT IS NAMED, asserted as an exact key set', () => {
     // 🔴 THIS IS THE FAILURE MOST LIKELY TO SHIP UNNOTICED, AND WHY THE
     // ASSERTION TAKES THIS SHAPE. Resolving dependencies writes the lockfile;
     // this request reports what a build would write and writes none of it. The
@@ -343,12 +344,12 @@ describe('what a preview request carries', () => {
     // check that the release is PRESENT would pass a request carrying both. The
     // equality admits neither.
     assert.deepStrictEqual(
-      Object.keys(buildPreviewParams(RELEASE)),
+      Object.keys(buildPreviewParams(RELEASE, NOWHERE)),
       RULED_PREVIEW_KEYS,
       'a preview request carries a key other than the release, or is missing it',
     );
     assert.deepStrictEqual(
-      buildPreviewParams(RELEASE), { release: RELEASE },
+      buildPreviewParams(RELEASE, NOWHERE), { release: RELEASE },
       'a preview request sends something other than the release it was given',
     );
     // A negative control on the instrument: the same reading over the BUILD's
@@ -360,42 +361,56 @@ describe('what a preview request carries', () => {
     );
   });
 
-  it('🔴 CANNOT BE ANNOTATED WITH A DESTINATION, and that is a compile error rather than a runtime one', () => {
-    // A preview writes nothing, so it has no destination to name. The guarantee
-    // is the declared type, and it is asserted where a type guarantee can be:
-    // the directive below FAILS THE COMPILE IF THE LINE COMPILES, so this
-    // assertion is checked rather than merely written down. That is the needle
-    // the claim needs — remove the surplus key and the compiler reports the
-    // directive as unused, which is how the reading is known to fire.
-    const previewWithDestination: BuildPreviewRequestParams = {
-      release: RELEASE,
-      // @ts-expect-error a preview request writes nothing, so it names no destination
-      outputParent: RULED_DOCS_DESTINATION,
-    };
-    // The composed value is read so the declaration is not dead code, and what
-    // is read is the one key a preview may carry.
+  it('🔴 SENDS THE OUTPUT PARENT A BUILD IS SENT, so the two name one directory', () => {
+    // The preview names the directory the build with the same parent writes
+    // into, so both requests are composed from the one converted value.
+    assert.deepStrictEqual(
+      buildPreviewParams(RELEASE, RULED_DOCS_DESTINATION),
+      { release: RELEASE, outputParent: RULED_DOCS_DESTINATION },
+      'the preview does not carry the output parent it was given',
+    );
+    assert.deepStrictEqual(
+      Object.keys(buildPreviewParams(RELEASE, RULED_DOCS_DESTINATION)),
+      RULED_PREVIEW_KEYS_WITH_PARENT,
+      'a preview naming an output parent carries a key other than the release and the parent',
+    );
     assert.strictEqual(
-      previewWithDestination.release, RELEASE,
+      buildPreviewParams(RELEASE, RULED_DOCS_DESTINATION).outputParent,
+      buildParams(RELEASE, [], RULED_DOCS_DESTINATION).outputParent,
+      'the preview and the build were given one output parent and carry two',
+    );
+  });
+
+  it('🔴 CANNOT BE ANNOTATED WITH THE ADJUSTMENT, and that is a compile error rather than a runtime one', () => {
+    // A preview writes nothing, so it cannot fill a lockfile. The guarantee is
+    // the declared type, and it is asserted where a type guarantee can be: the
+    // directive below FAILS THE COMPILE IF THE LINE COMPILES, so this assertion
+    // is checked rather than merely written down.
+    const previewWithAdjustment: BuildPreviewRequestParams = {
+      release: RELEASE,
+      // @ts-expect-error a preview request writes nothing, so it cannot resolve dependencies
+      autoPull: true,
+    };
+    assert.strictEqual(
+      previewWithAdjustment.release, RELEASE,
       'the annotated preview does not carry the Release it was written with',
     );
-    // And the composition itself, which is the shape the extension actually
-    // sends, still carries that key and no other.
     assert.deepStrictEqual(
-      Object.keys(buildPreviewParams(RELEASE)), RULED_PREVIEW_KEYS,
+      Object.keys(buildPreviewParams(RELEASE, NOWHERE)), RULED_PREVIEW_KEYS,
       'the preview composition grew a key',
     );
   });
 
   it('has no channel an adjustment could arrive through at all', () => {
     // The strongest form of the guarantee above, and it is not an assertion
-    // about a value: the composition takes one argument, so there is no
+    // about a value: the composition takes the Release and the output parent, so there is no
     // parameter for an adjustment to be passed in. A leak would have to be a
     // key written into the composition by hand — which the declared return type
     // refuses, so it is a compile error rather than something a reviewer has to
     // notice.
     assert.strictEqual(
-      buildPreviewParams.length, 1,
-      'the preview composition takes a second argument, so an adjustment now has a way in',
+      buildPreviewParams.length, 2,
+      'the preview composition takes a third argument, so an adjustment now has a way in',
     );
   });
 });

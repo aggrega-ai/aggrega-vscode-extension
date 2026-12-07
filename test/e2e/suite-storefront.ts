@@ -1475,7 +1475,7 @@ async function renderRefusalCheck(ctx: SuiteContext, referenceFolder: string): P
       // refusing Recipe over the reference copy.
       await pullReference(ctx, reference, found[1], CACHE_REFUSING, CACHE_MAPPED);
       const buildRef = await serverPublication(ctx, referenceFolder, folder.recipe, 'aggrega/build', buildParams(RELEASE, [], null), 'a build');
-      const previewRef = await serverPublication(ctx, referenceFolder, folder.recipe, 'aggrega/buildPreview', buildPreviewParams(RELEASE), 'a preview');
+      const previewRef = await serverPublication(ctx, referenceFolder, folder.recipe, 'aggrega/buildPreview', buildPreviewParams(RELEASE, null), 'a preview');
 
       // The same state in the folder the editor opened, made from outside it.
       fs.mkdirSync(path.dirname(folder.recipe), { recursive: true });

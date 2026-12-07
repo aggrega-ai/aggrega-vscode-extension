@@ -2874,8 +2874,9 @@ const serverListing: ServerListing = {
 // Throws when the server is not running, so a caller reports that state rather
 // than presenting an empty preview as a Release that renders nothing.
 //
-// 🔴 IT CARRIES THE RELEASE AND NOTHING ELSE, and the composition is annotated
-// with the type that says so — so a parameter added here is a compile error
+// 🔴 IT CARRIES THE RELEASE AND THE BUILD'S OUTPUT PARENT AND NOTHING ELSE, and
+// the composition is annotated with the type that says so — so a parameter added
+// here is a compile error
 // rather than something a reviewer has to notice. The reason it matters is that
 // this request writes nothing while resolving dependencies writes the lockfile:
 // the two cannot both be honoured, and the compiler refuses the pairing. A build
@@ -2890,7 +2891,7 @@ async function requestBuildPreview(
   }
   return await answeredFor(release, daemon.request<BuildPreviewResponse>(
     'aggrega/buildPreview',
-    buildPreviewParams(release),
+    buildPreviewParams(release, outputParentFor(anchoredWorkspaceRoot(), chosenProjectFolder)),
     signal,
   ));
 }

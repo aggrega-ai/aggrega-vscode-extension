@@ -302,13 +302,11 @@ export type BuildNotice = wire.BuildNotice;
 // directory that build would write them into, and the advisories that carry no
 // document position.
 //
-// outputDirectory is the directory a build naming no outputParent writes into,
-// the one beneath the workspace root. That request writes nothing, so it names
-// the directory without creating it. Each entry in files is relative to it, as
-// on the build's answer. A build this extension sends names the folder the
-// reader has chosen to work from as its outputParent, so where that folder is
-// below the root the build writes into a different directory than the preview
-// names.
+// outputDirectory is the directory a build sent the same outputParent writes
+// into. The extension sends the folder the reader has chosen to work from as the
+// outputParent of both requests, so the preview and the build name one directory.
+// That request writes nothing, so it names the directory without creating it.
+// Each entry in files is relative to it, as on the build's answer.
 export type BuildPreviewResponse = wire.BuildPreviewResult;
 
 // BuildResponse is the aggrega/build result: where the build wrote, the
