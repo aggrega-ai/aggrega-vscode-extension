@@ -23,7 +23,10 @@ interface Harness {
   selection: ReleaseSelection;
   activeReleaseCalls: number;
   listReleasesCalls: number;
-  pickCalls: Array<{ candidates: string[]; placeHolder: string }>;
+  // pickCalls records each prompt: candidates are the absolute paths offered,
+  // and listed is the workspace-relative form shown beside each, which is what a
+  // request carries.
+  pickCalls: Array<{ candidates: string[]; listed: string[]; placeHolder: string }>;
   infos: string[];
   errors: string[];
   logs: string[];
@@ -43,6 +46,9 @@ function harness(options?: {
   // Defaults to ROOT; pass null for the state where it reported none.
   daemonRoot?: string | null;
   candidates?: string[];
+  // candidates are the Releases the enumeration lists, each relative to the
+  // anchored folder as the server names them; an absolute one is the form an
+  // answer from an earlier compiler takes.
   // lockfiles is the enumeration's map from each candidate, as listed, to the
   // lockfile the server placed for it. Defaults to naming none.
   lockfiles?: Record<string, string>;
@@ -89,7 +95,11 @@ function harness(options?: {
       });
     },
     pickRelease: (candidates, placeHolder) => {
-      h.pickCalls!.push({ candidates, placeHolder });
+      h.pickCalls!.push({
+        candidates: candidates.map(c => c.absolute),
+        listed: candidates.map(c => c.release),
+        placeHolder,
+      });
       return Promise.resolve(h.pickAnswer);
     },
     reportInfo: (m) => { h.infos!.push(m); },
@@ -174,7 +184,7 @@ describe('the editor\'s one selected Release', () => {
     const first = path.join(ROOT, 'first.yaml');
     const second = path.join(ROOT, 'second.yaml');
     const h = harness({
-      candidates: [first, second],
+      candidates: ['first.yaml', 'second.yaml'],
       activeRelease: () => Promise.resolve({ release: first }),
     });
 
@@ -194,7 +204,7 @@ describe('the editor\'s one selected Release', () => {
 
   it('offers a sole candidate rather than taking it silently', async () => {
     const only = path.join(ROOT, 'only.yaml');
-    const h = harness({ candidates: [only] });
+    const h = harness({ candidates: ['only.yaml'] });
     h.pickAnswer = only;
 
     await h.selection.choose();
@@ -208,7 +218,7 @@ describe('the editor\'s one selected Release', () => {
   it('leaves the selection alone when the prompt is dismissed', async () => {
     const first = path.join(ROOT, 'first.yaml');
     const h = harness({
-      candidates: [first, path.join(ROOT, 'second.yaml')],
+      candidates: ['first.yaml', 'second.yaml'],
       activeRelease: () => Promise.resolve({ release: first }),
     });
     await h.selection.adoptDefault();
@@ -251,7 +261,7 @@ describe('the editor\'s one selected Release', () => {
     // the selection lands. Forgetting drops both together in one.
     const first = path.join(ROOT, 'first.yaml');
     const h = harness({
-      candidates: [first, path.join(ROOT, 'second.yaml')],
+      candidates: ['first.yaml', 'second.yaml'],
       activeRelease: () => Promise.resolve({ release: first }),
     });
 
@@ -271,7 +281,7 @@ describe('the editor\'s one selected Release', () => {
     // chooser over an unchanged workspace would otherwise redraw every surface
     // for a fact that did not change.
     const first = path.join(ROOT, 'first.yaml');
-    const h = harness({ candidates: [first, path.join(ROOT, 'second.yaml')] });
+    const h = harness({ candidates: ['first.yaml', 'second.yaml'] });
     h.pickAnswer = first;
     await h.selection.choose();
     const settled = h.changes;
@@ -314,7 +324,7 @@ describe('the moves of the selected Release', () => {
   };
 
   it('tells a move to a Release, from one to another, and to none, once each', async () => {
-    const h = harness({ candidates: [first, second], activeRelease: () => Promise.resolve({ release: first }) });
+    const h = harness({ candidates: ['first.yaml', 'second.yaml'], activeRelease: () => Promise.resolve({ release: first }) });
     const moves = watched(h);
 
     await h.selection.adoptDefault();
@@ -326,7 +336,7 @@ describe('the moves of the selected Release', () => {
   });
 
   it('tells nothing when the Release in force is chosen again', async () => {
-    const h = harness({ candidates: [first, second], activeRelease: () => Promise.resolve({ release: first }) });
+    const h = harness({ candidates: ['first.yaml', 'second.yaml'], activeRelease: () => Promise.resolve({ release: first }) });
     await h.selection.adoptDefault();
     const moves = watched(h);
     const changesBefore = h.changes;
@@ -341,7 +351,7 @@ describe('the moves of the selected Release', () => {
   });
 
   it('tells nothing when only what is on offer changed', async () => {
-    const h = harness({ candidates: [first, second] });
+    const h = harness({ candidates: ['first.yaml', 'second.yaml'] });
     const moves = watched(h);
     const changesBefore = h.changes;
 
@@ -366,22 +376,25 @@ describe('the moves of the selected Release', () => {
 describe('which folder a Release is named relative to', () => {
   // The anchored folder and the opened folder are two different folders
   // whenever the anchor sits above what was opened, which is the ordinary shape
-  // for one project inside a larger tree. The server enumerates its candidates
-  // over the anchored folder and resolves every request against that same
-  // folder, so naming a Release relative to anything else produces a value it
-  // refuses for a document it has just offered.
-  it('names a candidate relative to the anchored folder, not the folder that was opened', async () => {
+  // for one project inside a larger tree. The server names its candidates
+  // relative to the anchored folder and resolves every request against that same
+  // folder, so a candidate's file is found under that folder, and a value named
+  // relative to anything else is one it refuses for a document it has just
+  // offered.
+  it('offers a listed Release exactly as the server listed it, its file under the anchored folder', async () => {
     const absolute = path.join(ROOT, 'envs', 'prod.yaml');
-    const h = harness({ candidates: [absolute] });
+    const h = harness({ candidates: ['envs/prod.yaml'] });
     h.pickAnswer = absolute;
 
     const chosen = await h.selection.choose();
 
-    assert.strictEqual(chosen, path.join('envs', 'prod.yaml'));
-    assert.ok(
-      !chosen!.startsWith('..'),
-      'a value naming the opened folder would climb out of the anchored folder and be refused',
+    assert.deepStrictEqual(h.pickCalls[0].listed, ['envs/prod.yaml'], 'the form a request carries is shown as listed');
+    assert.deepStrictEqual(
+      h.pickCalls[0].candidates, [absolute],
+      'the file sits under the anchored folder, not under the folder that was opened',
     );
+    assert.strictEqual(chosen, 'envs/prod.yaml', 'the value chosen is the value the server listed');
+    assert.strictEqual(h.stored, 'envs/prod.yaml');
   });
 
   it('names a candidate that sits beside the opened folder without climbing', async () => {
@@ -389,20 +402,35 @@ describe('which folder a Release is named relative to', () => {
     // a server anchored above both. Against the opened folder this is a
     // climbing path; against the anchored folder it is an ordinary one.
     const sibling = path.join(ROOT, 'examples', 'two', 'release-compose.yaml');
-    const h = harness({ candidates: [sibling] });
+    const h = harness({ candidates: ['examples/two/release-compose.yaml'] });
     h.pickAnswer = sibling;
 
     const chosen = await h.selection.choose();
 
-    assert.strictEqual(
-      chosen,
-      path.join('examples', 'two', 'release-compose.yaml'),
-    );
+    assert.strictEqual(chosen, 'examples/two/release-compose.yaml');
+    assert.deepStrictEqual(h.pickCalls[0].candidates, [sibling]);
     assert.strictEqual(
       path.relative(OPENED, sibling),
       path.join('..', 'two', 'release-compose.yaml'),
       'the opened folder is genuinely the wrong root here, which is what this pins',
     );
+  });
+
+  it('reads an answer naming its Releases and lockfiles by absolute paths the same way', async () => {
+    // The form an answer from a compiler earlier in this extension's
+    // compatibility range takes. Each Release is named relative to the anchored
+    // folder, and its lockfile is followed where the answer placed it.
+    const absolute = path.join(ROOT, 'envs', 'prod.yaml');
+    const lock = path.join(ROOT, 'envs', 'prod.lock');
+    const h = harness({ candidates: [absolute], lockfiles: { [absolute]: lock } });
+    h.pickAnswer = absolute;
+
+    const chosen = await h.selection.choose();
+
+    assert.strictEqual(chosen, 'envs/prod.yaml');
+    assert.deepStrictEqual(h.pickCalls[0].listed, ['envs/prod.yaml']);
+    assert.deepStrictEqual(h.pickCalls[0].candidates, [absolute]);
+    assert.strictEqual(h.selection.lockfile(), lock);
   });
 
   it('names what it cannot offer, with a count and where it sits', async () => {
@@ -411,7 +439,7 @@ describe('which folder a Release is named relative to', () => {
     // than a state met in ordinary use.
     const inside = path.join(ROOT, 'inside.yaml');
     const planted = path.join(path.sep, 'elsewhere', 'planted-release.yaml');
-    const h = harness({ candidates: [inside, planted] });
+    const h = harness({ candidates: ['inside.yaml', planted] });
     h.pickAnswer = inside;
 
     const chosen = await h.selection.choose();
@@ -446,8 +474,7 @@ describe('which folder a Release is named relative to', () => {
   });
 
   it('offers nothing, and says why, when the server has reported no anchored folder', async () => {
-    const inside = path.join(ROOT, 'inside.yaml');
-    const h = harness({ daemonRoot: null, candidates: [inside] });
+    const h = harness({ daemonRoot: null, candidates: ['inside.yaml'] });
 
     const chosen = await h.selection.choose();
 
@@ -457,7 +484,7 @@ describe('which folder a Release is named relative to', () => {
       'with no anchored folder reported there is no folder to name a Release relative to',
     );
     assert.ok(h.infos[0].includes('has not reported which folder it anchored to'));
-    assert.deepStrictEqual(h.logs, [`[not offered] ${inside}`]);
+    assert.deepStrictEqual(h.logs, ['[not offered] inside.yaml'], 'each Release as the server listed it');
   });
 
   it('takes no default it could not name in a request', async () => {
@@ -486,16 +513,19 @@ describe('the links leading out of the workspace', () => {
   // the language server does not read what it leads to, and names the link
   // instead, relative to its root, in a list for directories and a list for
   // files. The chooser says why those Releases are absent, in a line of its own.
-  const INSIDE = path.join(ROOT, 'inside.yaml');
+  // INSIDE is the Release as the server lists it, and INSIDE_FILE the file it
+  // names under the anchored folder.
+  const INSIDE = 'inside.yaml';
+  const INSIDE_FILE = path.join(ROOT, INSIDE);
 
   it('names the one link to a directory in a line of its own, and offers what it offered', async () => {
     const h = harness({ candidates: [INSIDE], unreadLinkedDirs: ['examples/one/shared'] });
-    h.pickAnswer = INSIDE;
+    h.pickAnswer = INSIDE_FILE;
 
     const chosen = await h.selection.choose();
 
     assert.strictEqual(chosen, 'inside.yaml');
-    assert.deepStrictEqual(h.pickCalls[0].candidates, [INSIDE], 'what is offered does not change');
+    assert.deepStrictEqual(h.pickCalls[0].candidates, [INSIDE_FILE], 'what is offered does not change');
     assert.deepStrictEqual(h.infos, [describeUnreadLinks({ unreadLinkedDirs: ['examples/one/shared'], unreadLinkedFiles: [] })]);
     assert.ok(h.infos[0].endsWith(': examples/one/shared'), 'the link is named as the answer named it');
     assert.ok(h.infos[0].includes('outside the Aggrega workspace'), 'and the line says why');
@@ -504,12 +534,12 @@ describe('the links leading out of the workspace', () => {
 
   it('names the one link to a file in a line of its own, and offers what it offered', async () => {
     const h = harness({ candidates: [INSIDE], unreadLinkedFiles: ['examples/one/linked-release.yaml'] });
-    h.pickAnswer = INSIDE;
+    h.pickAnswer = INSIDE_FILE;
 
     const chosen = await h.selection.choose();
 
     assert.strictEqual(chosen, 'inside.yaml');
-    assert.deepStrictEqual(h.pickCalls[0].candidates, [INSIDE], 'what is offered does not change');
+    assert.deepStrictEqual(h.pickCalls[0].candidates, [INSIDE_FILE], 'what is offered does not change');
     assert.deepStrictEqual(h.infos, [describeUnreadLinks({ unreadLinkedDirs: [], unreadLinkedFiles: ['examples/one/linked-release.yaml'] })]);
     assert.ok(h.infos[0].endsWith(': examples/one/linked-release.yaml'), 'the link is named as the answer named it');
     assert.ok(h.infos[0].includes('outside the Aggrega workspace'), 'and the line says why');
@@ -520,7 +550,7 @@ describe('the links leading out of the workspace', () => {
     // Ordered so that a sorted list, or the files named first, would read
     // differently.
     const h = harness({ candidates: [INSIDE], unreadLinkedDirs: ['zeta/shared'], unreadLinkedFiles: ['alpha-release.yaml'] });
-    h.pickAnswer = INSIDE;
+    h.pickAnswer = INSIDE_FILE;
 
     await h.selection.choose();
 
@@ -535,7 +565,7 @@ describe('the links leading out of the workspace', () => {
       unreadLinkedDirs: ['zeta/shared', 'alpha/shared'],
       unreadLinkedFiles: ['zeta/release.yaml', 'alpha/release.yaml'],
     });
-    h.pickAnswer = INSIDE;
+    h.pickAnswer = INSIDE_FILE;
 
     await h.selection.choose();
 
@@ -549,7 +579,7 @@ describe('the links leading out of the workspace', () => {
   it('names every link in the one line, in the order the answer gives', async () => {
     // Ordered so that a sorted list would read differently.
     const h = harness({ candidates: [INSIDE], unreadLinkedDirs: ['zeta/shared', 'alpha/shared'] });
-    h.pickAnswer = INSIDE;
+    h.pickAnswer = INSIDE_FILE;
 
     await h.selection.choose();
 
@@ -559,7 +589,7 @@ describe('the links leading out of the workspace', () => {
 
   it('draws nothing new where the answer names no link', async () => {
     const h = harness({ candidates: [INSIDE], unreadLinkedDirs: [], unreadLinkedFiles: [] });
-    h.pickAnswer = INSIDE;
+    h.pickAnswer = INSIDE_FILE;
 
     await h.selection.choose();
 
@@ -573,7 +603,7 @@ describe('the links leading out of the workspace', () => {
     const h = harness({
       listReleases: () => Promise.resolve({ releases: [INSIDE], lockfiles: {} } as unknown as ReleaseCandidatesResponse),
     });
-    h.pickAnswer = INSIDE;
+    h.pickAnswer = INSIDE_FILE;
 
     const chosen = await h.selection.choose();
 
@@ -589,7 +619,7 @@ describe('the links leading out of the workspace', () => {
         { releases: [INSIDE], lockfiles: {}, unreadLinkedDirs: ['shared'] } as unknown as ReleaseCandidatesResponse,
       ),
     });
-    h.pickAnswer = INSIDE;
+    h.pickAnswer = INSIDE_FILE;
 
     const chosen = await h.selection.choose();
 
@@ -657,7 +687,7 @@ describe('the selection this editor window remembers', () => {
   it('remembers an explicit choice, and nothing else', async () => {
     const first = path.join(ROOT, 'first.yaml');
     const h = harness({
-      candidates: [first],
+      candidates: ['first.yaml'],
       activeRelease: () => Promise.resolve({ release: first }),
     });
 
@@ -673,9 +703,8 @@ describe('the selection this editor window remembers', () => {
   });
 
   it('restores a remembered selection the workspace still offers', async () => {
-    const second = path.join(ROOT, 'second.yaml');
     const h = harness({
-      candidates: [path.join(ROOT, 'first.yaml'), second],
+      candidates: ['first.yaml', 'second.yaml'],
       remembered: 'second.yaml',
       activeRelease: () => Promise.resolve({ release: path.join(ROOT, 'first.yaml') }),
     });
@@ -693,7 +722,7 @@ describe('the selection this editor window remembers', () => {
   it('drops a remembered selection the workspace no longer offers, and says it did', async () => {
     const first = path.join(ROOT, 'first.yaml');
     const h = harness({
-      candidates: [first],
+      candidates: ['first.yaml'],
       remembered: 'deleted.yaml',
       activeRelease: () => Promise.resolve({ release: first }),
     });
@@ -732,7 +761,7 @@ describe('the selection this editor window remembers', () => {
   it('resolves the workspace default when nothing was remembered', async () => {
     const first = path.join(ROOT, 'first.yaml');
     const h = harness({
-      candidates: [first],
+      candidates: ['first.yaml'],
       activeRelease: () => Promise.resolve({ release: first }),
     });
 
@@ -744,7 +773,7 @@ describe('the selection this editor window remembers', () => {
 
   it('leaves the remembered choice in place when a connection ends', async () => {
     const first = path.join(ROOT, 'first.yaml');
-    const h = harness({ candidates: [first] });
+    const h = harness({ candidates: ['first.yaml'] });
     h.pickAnswer = first;
     await h.selection.choose();
     assert.strictEqual(h.stored, 'first.yaml');
@@ -760,7 +789,7 @@ describe('the selection this editor window remembers', () => {
 
 describe('what the workspace has on offer', () => {
   it('holds nothing before anything has been enumerated', () => {
-    const h = harness({ candidates: [path.join(ROOT, 'a.yaml')] });
+    const h = harness({ candidates: ['a.yaml'] });
     assert.strictEqual(
       h.selection.offerableCount(), null,
       'a count is reported that no request was made for',
@@ -775,7 +804,7 @@ describe('what the workspace has on offer', () => {
     // one they simply have not looked at, on the very first thing they see.
     const h = harness({
       remembered: null,
-      candidates: [path.join(ROOT, 'a.yaml'), path.join(ROOT, 'b.yaml')],
+      candidates: ['a.yaml', 'b.yaml'],
     });
 
     await h.selection.restore();
@@ -791,9 +820,8 @@ describe('what the workspace has on offer', () => {
     // A candidate outside the anchored folder cannot be named in a request, so
     // the chooser will not offer it. Counting it would promise a choice that
     // is not there.
-    const inside = path.join(ROOT, 'inside.yaml');
     const outside = path.join(path.sep, 'elsewhere', 'outside.yaml');
-    const h = harness({ remembered: null, candidates: [inside, outside] });
+    const h = harness({ remembered: null, candidates: ['inside.yaml', outside] });
 
     await h.selection.restore();
 
@@ -815,7 +843,7 @@ describe('what the workspace has on offer', () => {
     const h = harness({
       remembered: null,
       daemonRoot: null,
-      candidates: [path.join(ROOT, 'a.yaml')],
+      candidates: ['a.yaml'],
     });
 
     await h.selection.restore();
@@ -837,7 +865,7 @@ describe('what the workspace has on offer', () => {
   it('drops what was on offer with the connection it was read against', async () => {
     // The next connection may resolve a different folder entirely, so a count
     // carried across one would describe a workspace the reader has left.
-    const h = harness({ remembered: null, candidates: [path.join(ROOT, 'a.yaml')] });
+    const h = harness({ remembered: null, candidates: ['a.yaml'] });
     await h.selection.restore();
     assert.strictEqual(h.selection.offerableCount(), 1);
 
@@ -850,7 +878,7 @@ describe('what the workspace has on offer', () => {
     // Opening the chooser enumerates. A reader who then dismisses it has
     // changed no selection, so nothing else would announce — and the answer
     // the surfaces were missing is exactly the one that walk produced.
-    const h = harness({ candidates: [path.join(ROOT, 'a.yaml'), path.join(ROOT, 'b.yaml')] });
+    const h = harness({ candidates: ['a.yaml', 'b.yaml'] });
     const before = h.changes;
     h.pickAnswer = undefined;
 
@@ -865,13 +893,19 @@ describe('what the workspace has on offer', () => {
 });
 
 describe('the selected Release\'s lockfile', () => {
-  // Every path below is one the Release's own name would not lead to, so a
+  // Every lockfile below is one the Release's own name would not lead to, so a
   // reading that composed the path instead of taking the answer's would fail the
-  // equality rather than pass it by coincidence.
+  // equality rather than pass it by coincidence. The enumeration names each
+  // Release and lockfile relative to the anchored folder (the _LISTED forms); the
+  // default's answer, and the selection's lockfile, name them absolutely.
   const PROD = path.join(ROOT, 'envs', 'prod.yaml');
   const PROD_LOCK = path.join(ROOT, 'pins', 'prod-pins.lock');
   const STAGE = path.join(ROOT, 'envs', 'stage.yaml');
   const STAGE_LOCK = path.join(ROOT, 'pins', 'stage-pins.lock');
+  const PROD_LISTED = 'envs/prod.yaml';
+  const PROD_LOCK_LISTED = 'pins/prod-pins.lock';
+  const STAGE_LISTED = 'envs/stage.yaml';
+  const STAGE_LOCK_LISTED = 'pins/stage-pins.lock';
 
   it('holds none before a connection is established', () => {
     const h = harness();
@@ -899,10 +933,10 @@ describe('the selected Release\'s lockfile', () => {
     );
   });
 
-  it('takes the lockfile the enumeration named for the Release chosen, keyed as it was listed', async () => {
+  it('takes the lockfile the enumeration named for the Release chosen, keyed as it was listed, under the anchored folder', async () => {
     const h = harness({
-      candidates: [PROD, STAGE],
-      lockfiles: { [PROD]: PROD_LOCK, [STAGE]: STAGE_LOCK },
+      candidates: [PROD_LISTED, STAGE_LISTED],
+      lockfiles: { [PROD_LISTED]: PROD_LOCK_LISTED, [STAGE_LISTED]: STAGE_LOCK_LISTED },
       activeRelease: () => Promise.resolve({ release: PROD, lockfile: PROD_LOCK }),
     });
     await h.selection.adoptDefault();
@@ -910,14 +944,17 @@ describe('the selected Release\'s lockfile', () => {
     h.pickAnswer = STAGE;
     await h.selection.choose();
 
-    assert.strictEqual(h.selection.current(), path.join('envs', 'stage.yaml'));
-    assert.strictEqual(h.selection.lockfile(), STAGE_LOCK);
+    assert.strictEqual(h.selection.current(), STAGE_LISTED);
+    assert.strictEqual(
+      h.selection.lockfile(), STAGE_LOCK,
+      'the lockfile is recognised as it reaches disk, so it is held where it sits',
+    );
   });
 
   it('takes the lockfile the enumeration named for a remembered choice it re-verified', async () => {
     const h = harness({
-      candidates: [PROD, STAGE],
-      lockfiles: { [PROD]: PROD_LOCK, [STAGE]: STAGE_LOCK },
+      candidates: [PROD_LISTED, STAGE_LISTED],
+      lockfiles: { [PROD_LISTED]: PROD_LOCK_LISTED, [STAGE_LISTED]: STAGE_LOCK_LISTED },
       remembered: path.join('envs', 'stage.yaml'),
     });
 
@@ -928,7 +965,7 @@ describe('the selected Release\'s lockfile', () => {
   });
 
   it('holds none for a candidate the enumeration named no lockfile for', async () => {
-    const h = harness({ candidates: [PROD, STAGE], lockfiles: { [PROD]: PROD_LOCK } });
+    const h = harness({ candidates: [PROD_LISTED, STAGE_LISTED], lockfiles: { [PROD_LISTED]: PROD_LOCK_LISTED } });
     h.pickAnswer = STAGE;
 
     await h.selection.choose();
@@ -942,7 +979,7 @@ describe('the selected Release\'s lockfile', () => {
     // type on purpose: the published shape always carries the map, and this is
     // the answer that shape does not describe.
     const h = harness({
-      listReleases: () => Promise.resolve({ releases: [PROD] } as unknown as ReleaseCandidatesResponse),
+      listReleases: () => Promise.resolve({ releases: [PROD_LISTED] } as unknown as ReleaseCandidatesResponse),
     });
     h.pickAnswer = PROD;
 

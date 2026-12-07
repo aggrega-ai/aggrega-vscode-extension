@@ -260,13 +260,14 @@ export type FindReferencesResponse = wire.FindReferencesResult;
 export type FindImplementationsResponse = wire.FindImplementationsResult;
 
 // ReleaseCandidatesResponse is the aggrega/releaseCandidates result: the
-// absolute paths of the workspace's Release-kind documents, determined by the
-// daemon by content (`kind: Release`). The extension delegates Release
-// detection to the daemon rather than scanning by filename, so the IDE's
-// candidate set matches what the daemon resolves. Beside them it names the
-// links its search met inside the workspace leading out of it, to directories
-// and to files, which it did not read, so the chooser can say why a Release
-// reached through one is absent.
+// workspace's Release-kind documents, determined by the daemon by content
+// (`kind: Release`), each named relative to the workspace root with forward
+// slashes, the form a request names a Release in, and the lockfile of each named
+// the same way. The extension delegates Release detection to the daemon rather
+// than scanning by filename, so the IDE's candidate set matches what the daemon
+// resolves. Beside them it names the links its search met inside the workspace
+// leading out of it, to directories and to files, which it did not read, so the
+// chooser can say why a Release reached through one is absent.
 export type ReleaseCandidatesResponse = wire.ReleaseCandidatesResult;
 
 // IrGraphParams is the aggrega/irGraph request: the Release whose graph is asked

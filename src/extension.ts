@@ -713,15 +713,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     requestActiveRelease,
     listReleases: requestReleaseCandidates,
     pickRelease: async (candidates, placeHolder) => {
-      // The path shown beside each candidate is relative to the anchored
-      // folder, which is the folder the candidate list is computed against —
-      // so what the reader reads is the value the request will carry.
-      const root = anchoredWorkspaceRoot();
-      const items = candidates.map(p => ({
-        label: path.basename(p),
-        description: root ? path.relative(root, p) : p,
-        detail: p,
-        absolutePath: p,
+      // The path shown beside each candidate is the one the language server
+      // listed it by, relative to the folder it anchored to — so what the
+      // reader reads is the value the request will carry.
+      const items = candidates.map(c => ({
+        label: path.basename(c.absolute),
+        description: c.release,
+        detail: c.absolute,
+        absolutePath: c.absolute,
       }));
       // Raised through the Commands panel, so where the panel held the keyboard
       // as it opened, the focus goes back to the control the reader was on once

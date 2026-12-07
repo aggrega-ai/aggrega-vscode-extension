@@ -3,10 +3,11 @@
 
 import * as path from 'path';
 import * as l10n from './l10n';
+import { asTheServerSpellsIt } from './configuration-leading-out';
 import { describeLinksLeadingOut, LinksLeadingOut } from './links-leading-out';
 import { ActiveReleaseResponse, ReleaseCandidatesResponse } from './types';
 import { SELECTOR_ROW_LABELS } from './selector-levels';
-import { releaseParamFor } from './workspace';
+import { fromWorkspaceRelative, releaseParamFor } from './workspace';
 
 // SELECTED_RELEASE_STATE_KEY is the editor-local entry the chosen Release is
 // remembered under. Editor-local means per editor window: the choice survives
@@ -32,7 +33,8 @@ export const SELECT_RELEASE_COMMAND = 'aggrega.release.select';
 // what "no Release" means.
 //
 // selected carries the workspace-relative path, which is the form every
-// request parameter takes, alongside the absolute path a display uses.
+// request parameter takes, spelled as the language server spells one, alongside
+// the absolute path a display uses.
 // none carries the language server's own account of why the workspace
 // offered nothing. unknown is the state before an answer has been obtained —
 // the server is not running, so there is nothing to report and nothing to
@@ -72,13 +74,15 @@ export interface ReleaseSelectionDeps {
   // getDaemonWorkspaceRoot reports the folder the language server resolved as
   // its workspace root and named in its handshake, or null when it named none.
   //
-  // THIS, NOT THE OPENED FOLDER, IS WHAT A RELEASE PATH IS CONVERTED AGAINST.
-  // The server enumerates its candidates over the root it resolved and resolves
-  // the request parameter against that same root, so converting against any
-  // other folder produces a parameter it refuses for a document it has just
-  // offered. The two coincide whenever the opened folder is itself the anchor,
-  // and differ whenever the anchor sits above it — which is the ordinary case
-  // for a folder opened inside a larger workspace.
+  // THIS, NOT THE OPENED FOLDER, IS WHAT A RELEASE PATH IS READ AGAINST. The
+  // server names its candidates relative to the root it resolved and resolves the
+  // request parameter against that same root, so a listed Release is found on
+  // disk by joining it onto this root, and the default it names by an absolute
+  // path is named in a request relative to it. Reading either against any other
+  // folder finds another file, or produces a parameter the server refuses for a
+  // document it has just offered. The two coincide whenever the opened folder is
+  // itself the anchor, and differ whenever the anchor sits above it — which is
+  // the ordinary case for a folder opened inside a larger workspace.
   getDaemonWorkspaceRoot(): string | null;
   // store remembers the reader's explicit choice for this editor window.
   store: SelectionStore;
@@ -89,15 +93,17 @@ export interface ReleaseSelectionDeps {
   // input won, so consulting one directly would select a Release the compiler
   // would not have chosen. Rejects when the server is not running.
   requestActiveRelease(): Promise<ActiveReleaseResponse>;
-  // listReleases returns the workspace's Release candidates as absolute paths,
-  // together with the lockfile of each as the language server placed it, and
-  // the links its search met inside the workspace leading out of it, to
-  // directories and to files, which it did not read. Rejects when the server is
-  // not running.
+  // listReleases returns the workspace's Release candidates, each named relative
+  // to the root the server resolved, which is the form a request names a Release
+  // in, together with the lockfile of each as the language server placed it,
+  // named relative to the same root, and the links its search met inside the
+  // workspace leading out of it, to directories and to files, which it did not
+  // read. Rejects when the server is not running.
   listReleases(): Promise<ReleaseCandidatesResponse>;
-  // pickRelease offers the candidates and returns the chosen absolute path, or
-  // undefined when the reader dismissed the prompt.
-  pickRelease(candidates: string[], placeHolder: string): Promise<string | undefined>;
+  // pickRelease offers the candidates, each by the workspace-relative form a
+  // request carries and the absolute path of its file, and returns the chosen
+  // absolute path, or undefined when the reader dismissed the prompt.
+  pickRelease(candidates: Array<{ release: string; absolute: string }>, placeHolder: string): Promise<string | undefined>;
   // reportInfo and reportError surface a message to the reader.
   reportInfo(message: string): void;
   reportError(message: string): void;
@@ -134,8 +140,9 @@ export interface ReleaseSelection {
   // force. This is the value a request parameter takes.
   current(): string | null;
   // lockfile is the absolute path of the selected Release's lockfile, as the
-  // language server named it in the answer the selection was taken from, or
-  // null where nothing is selected or that answer named none.
+  // language server named it in the answer the selection was taken from — joined
+  // onto the root it answered for, where it named the lockfile relative to that
+  // root — or null where nothing is selected or that answer named none.
   //
   // 🔴 THE PATH IS READ, NEVER DERIVED. Where a Release's lockfile sits is the
   // compiler's rule, and every answer that names a Release to select names its
@@ -193,8 +200,8 @@ export interface ReleaseSelection {
 }
 
 // OfferedRelease is one Release an answer named: the workspace-relative form a
-// request carries, the absolute path the answer used, and the lockfile the same
-// answer named for it, or null where it named none.
+// request carries, the absolute path the editor opens, and the absolute path of
+// the lockfile the same answer named for it, or null where it named none.
 interface OfferedRelease {
   release: string;
   absolute: string;
@@ -260,16 +267,28 @@ export function createReleaseSelection(deps: ReleaseSelectionDeps): ReleaseSelec
   };
 
   // gatherOfferable partitions what the server reports into the Releases this
-  // editor can name in a request and the ones it cannot.
+  // editor can name in a request and the ones it cannot, and places each one it
+  // can on disk.
   //
-  // The partition is made by the acceptance rule itself, against the root the
-  // server resolved, so a Release lands in `offerable` exactly when the request
-  // derived from it would be accepted. With both sides reading the same root
-  // nothing is dropped, and that is the ordinary outcome rather than a
-  // coincidence — the server enumerates over the root it resolves against. What
-  // remains is the state where it has named no root at all, and there the
-  // editor can derive no parameter for anything, so everything is dropped and
-  // the reader is told rather than shown an empty list.
+  // The server names each candidate relative to the root it resolved, which is
+  // the form a request names a Release in, so a candidate is offered exactly as
+  // it was listed and the value a reader chooses is the value the server listed.
+  // An answer may instead name a candidate by its absolute path, the form the
+  // compilers earlier in this extension's compatibility range answer in, and
+  // such a candidate is named relative to the same root. Either way the
+  // partition is made by the acceptance rule itself, against that root, so a
+  // Release lands in `offerable` exactly when the request derived from it would
+  // be accepted. With both sides reading the same root nothing is dropped, and
+  // that is the ordinary outcome rather than a coincidence — the server
+  // enumerates over the root it resolves against. What remains is the state
+  // where it has named no root at all, and there the editor can neither derive a
+  // parameter nor place a file for anything, so everything is dropped and the
+  // reader is told rather than shown an empty list.
+  //
+  // Each candidate offered carries the absolute path of its file and of its
+  // lockfile, joined onto that root where the answer named them relative to it:
+  // the chooser shows the first, and the second is recognised as it reaches
+  // disk.
   const gatherOfferable = async (): Promise<{
     offerable: OfferedRelease[];
     dropped: string[];
@@ -292,7 +311,7 @@ export function createReleaseSelection(deps: ReleaseSelectionDeps): ReleaseSelec
     };
     const root = deps.getDaemonWorkspaceRoot();
     if (root === null) {
-      // Nothing can be converted, so this walk established no count. It is
+      // Nothing can be named or placed, so this walk established no count. It is
       // recorded as unread rather than as none: a zero here would say the
       // workspace offers nothing, when what happened is that the editor had no
       // folder to name anything relative to.
@@ -301,13 +320,18 @@ export function createReleaseSelection(deps: ReleaseSelectionDeps): ReleaseSelec
     }
     const named: OfferedRelease[] = [];
     const dropped: string[] = [];
-    for (const absolute of candidates) {
-      const release = releaseParamFor(root, absolute);
+    for (const listed of candidates) {
+      const release = releaseParamFor(root, listed);
       if (release === null) {
-        dropped.push(absolute);
+        dropped.push(listed);
         continue;
       }
-      named.push({ release, absolute, lockfile: lockfiles[absolute] ?? null });
+      const lockfile = lockfiles[listed];
+      named.push({
+        release: asTheServerSpellsIt(release),
+        absolute: fromWorkspaceRelative(root, listed),
+        lockfile: lockfile === undefined ? null : fromWorkspaceRelative(root, lockfile),
+      });
     }
     // What is recorded is what can be CHOSEN, not what was reported. A
     // candidate this editor cannot name in a request is one the chooser will
@@ -367,7 +391,7 @@ export function createReleaseSelection(deps: ReleaseSelectionDeps): ReleaseSelec
         deps.logLine(l10n.t('[no Release selected] {0}', reason));
         return;
       }
-      select({ release, absolute: answer.release, lockfile: answer.lockfile ?? null });
+      select({ release: asTheServerSpellsIt(release), absolute: answer.release, lockfile: answer.lockfile ?? null });
       return;
     }
       // No Release to default to. The server's own account of why travels on
@@ -439,7 +463,11 @@ export function createReleaseSelection(deps: ReleaseSelectionDeps): ReleaseSelec
         setState({ kind: 'unknown' });
         return;
       }
-      const match = gathered.offerable.find(c => c.release === remembered);
+      // The remembered value is compared as the server spells a relative path,
+      // so a value stored with the platform's own separator still finds the
+      // Release it names.
+      const spelled = asTheServerSpellsIt(remembered);
+      const match = gathered.offerable.find(c => c.release === spelled);
       if (match) {
         select(match);
         return;
@@ -491,7 +519,7 @@ export function createReleaseSelection(deps: ReleaseSelectionDeps): ReleaseSelec
       // choose by choosing for them leaves them unable to tell that the
       // command ran at all.
       const picked = await deps.pickRelease(
-        gathered.offerable.map(c => c.absolute),
+        gathered.offerable.map(c => ({ release: c.release, absolute: c.absolute })),
         placeHolder ?? l10n.t('Aggrega: choose the Release to work on'),
       );
       if (!picked) { return null; }

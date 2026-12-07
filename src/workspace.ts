@@ -291,19 +291,21 @@ export async function findAggregaWorkspaceAnchor(start: string): Promise<string 
   }
 }
 
-// toWorkspaceRelative converts a Release path into the form the daemon's
-// JSON-RPC surface accepts: a path relative to the workspace root, naming a
-// document inside it.
+// toWorkspaceRelative converts a path the editor holds into the form the
+// daemon's JSON-RPC surface accepts: a path relative to the workspace root,
+// naming a document inside it.
 //
-// The daemon reports Release candidates as absolute paths and takes
-// workspace-relative ones in its request parameters, so a value read from the
-// first and sent to the second is converted here rather than at each call site.
-// The daemon refuses the absolute form outright, which is why the conversion
-// has one home: a surface that forgets it does not degrade, it fails.
+// The editor holds absolute paths — an open document's, the folder a reader
+// works from, the default Release the daemon names by its absolute path — and
+// the daemon takes workspace-relative ones in its request parameters, so a value
+// going from the first to the second is converted here rather than at each call
+// site. The daemon refuses the absolute form outright, which is why the
+// conversion has one home: a surface that forgets it does not degrade, it fails.
 //
-// A path already in relative form is returned unchanged. Separators follow the
-// host convention on both sides — the extension and the daemon it spawns run on
-// the same machine — so no separator rewriting is done.
+// A path already in relative form is returned unchanged. The result is spelled
+// with the host's separator, which the daemon it spawns on the same machine
+// accepts; a value compared with a path the daemon named is spelled the daemon's
+// way by asTheServerSpellsIt (configuration-leading-out.ts).
 export function toWorkspaceRelative(workspaceRoot: string, releasePath: string): string {
   if (!path.isAbsolute(releasePath)) {
     return releasePath;
