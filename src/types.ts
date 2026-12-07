@@ -149,15 +149,16 @@ export type ErrorData = wire.ErrorData;
 
 // Daemon application error codes (see internal/serve/errors.go).
 //
-// 1002 is not allocated. It reported that the daemon could not resolve a
-// Release for an operation that needed one, which no request can reach: every
-// operation acting on a Release is told which one, so there is no choosing left
-// to fail at. The number is left unused rather than reassigned, so a later
-// condition cannot be mistaken for it.
+// 1002 is not allocated and is available for the next condition that needs a
+// code, as the daemon's list in internal/serve/errors.go says.
 export const ERR_FILE_NOT_VALIDATED = 1001;
 export const ERR_LOCKFILE_ABSENT = 1003;
 export const ERR_ENTITY_NOT_RESOLVABLE = 1004;
 export const ERR_SHUTTING_DOWN = 1005;
+// ERR_VALIDATION_IN_FLIGHT is answered when a validation of the file is still
+// running and the waiting request ran out of budget. The editor never sends the
+// request that receives it, so error routing leaves it unrecognised.
+export const ERR_VALIDATION_IN_FLIGHT = 1006;
 
 // ServerInitMetadata is the subset of the aggrega/initialize
 // response that the extension surfaces in the status bar and on the

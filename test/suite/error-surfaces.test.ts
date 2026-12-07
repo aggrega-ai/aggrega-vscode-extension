@@ -22,12 +22,13 @@ import {
   ERR_FILE_NOT_VALIDATED,
   ERR_LOCKFILE_ABSENT,
   ERR_SHUTTING_DOWN,
+  ERR_VALIDATION_IN_FLIGHT,
 } from '../../src/types';
 
-// RETIRED_RELEASE_NOT_RESOLVED is a numeric code the daemon does not
-// allocate. It is spelled here, in the one test that needs a second key, so
-// nothing in src/ carries a constant for a condition nothing emits.
-const RETIRED_RELEASE_NOT_RESOLVED = 1002;
+// UNALLOCATED_CODE is a number the daemon does not allocate. It is spelled
+// here, in the one test that needs a second key, so nothing in src/ carries a
+// constant for a number no condition uses.
+const UNALLOCATED_CODE = 1002;
 
 // The compiler's sentence for a missing lockfile, as the pinned language server
 // words it, with the Release the fixtures below name.
@@ -415,7 +416,7 @@ describe('handleDaemonError', () => {
     // The 1003 entry is now in the map; a different code's record is untouched
     // because the map keys by code.
     assert.strictEqual(f.toastDebounce.has(ERR_LOCKFILE_ABSENT), true);
-    assert.strictEqual(f.toastDebounce.has(RETIRED_RELEASE_NOT_RESOLVED), false);
+    assert.strictEqual(f.toastDebounce.has(UNALLOCATED_CODE), false);
   });
 
   it('time mode: the window starts when the notice closes, not when it is raised', async () => {
@@ -568,5 +569,15 @@ describe('the identifier affordance a diagnostic earns', () => {
     assert.notStrictEqual(unmapped, uncoded);
     assert.ok(unmapped !== undefined, 'a code that resolves no further is still a code');
     assert.strictEqual(uncoded, undefined);
+  });
+});
+
+describe('daemon application error codes', () => {
+  it('declares exactly the codes the daemon allocates', () => {
+    // The daemon's list is internal/serve/errors.go; 1002 is left unallocated.
+    assert.deepStrictEqual(
+      [ERR_FILE_NOT_VALIDATED, ERR_LOCKFILE_ABSENT, ERR_ENTITY_NOT_RESOLVABLE, ERR_SHUTTING_DOWN, ERR_VALIDATION_IN_FLIGHT],
+      [1001, 1003, 1004, 1005, 1006],
+    );
   });
 });
