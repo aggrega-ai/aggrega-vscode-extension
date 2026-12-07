@@ -106,6 +106,26 @@ describe('the extension speaks the docs site\'s languages', () => {
     );
   });
 
+  it('no l10n string names the language server a daemon', () => {
+    // The process is "the language server" in everything the extension shows or
+    // throws; "daemon" stays in identifiers, log channel names and code comments.
+    // The allow-list is empty.
+    // 🔴 PLANTED DEFECT: write the word daemon, in any case, into an l10n.t('…')
+    // literal and this reddens naming the message.
+    const naming = (messages: string[]): string[] => messages.filter((message) => /daemon/i.test(message));
+    assert.deepStrictEqual(naming(['the Aggrega Daemon is not running', 'Show output']),
+      ['the Aggrega Daemon is not running'], 'the check does not find the word');
+    assert.deepStrictEqual(naming(Object.values({ 'some.key': 'restarts the daemon', other: 'Show output' })),
+      ['restarts the daemon'], 'the check does not find the word in a manifest value');
+    const { messages } = generator.collectMessages();
+    assert.ok(messages.includes('Show output'), 'the generator found none of the messages the sources send');
+    assert.deepStrictEqual(naming(messages), [], 'a message names the language server a daemon');
+    // The manifest's English is shown too, as the Settings UI's descriptions.
+    const manifestText = Object.values(readManifestEnglish()).map(String);
+    assert.ok(manifestText.length > 0, 'the manifest holds no English text, so the reading below measures nothing');
+    assert.deepStrictEqual(naming(manifestText), [], 'a manifest description names the language server a daemon');
+  });
+
   it('names a connection in every message in the one order the compiler\'s refusals use', () => {
     // Every sentence naming a connection writes the alias, the socket and the node
     // inside its own message, in the order the compiler's own refusals name them:

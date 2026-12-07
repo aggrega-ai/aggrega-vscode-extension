@@ -109,19 +109,19 @@ const STARTUP_QUEUE_LIMIT = 100;
 // what makes a claim about how a daemon stopped assertable without timing it.
 export const ShutdownNarration = {
   // The first request: stop accepting work, finish what is in flight, exit.
-  cooperativeRequest: l10n.t('asking the daemon to exit cooperatively'),
+  cooperativeRequest: l10n.t('asking the language server to exit cooperatively'),
   // The daemon answered that first request within its grace window.
-  cooperativeExit: l10n.t('the daemon exited cooperatively'),
+  cooperativeExit: l10n.t('the language server exited cooperatively'),
   // The grace window closed with the daemon still working, so it is asked
   // again — this time to give up the work rather than finish it.
-  abandonRequest: l10n.t('the daemon is still working; asking it to abandon in-flight work'),
+  abandonRequest: l10n.t('the language server is still working; asking it to abandon in-flight work'),
   // The daemon answered the second request.
-  abandonedExit: l10n.t('the daemon exited after abandoning in-flight work'),
+  abandonedExit: l10n.t('the language server exited after abandoning in-flight work'),
   // No cooperative answer is coming, or none was asked for: the process is
   // taken down by the operating system instead.
-  osTermination: l10n.t('the daemon is still running; terminating it at the operating-system level'),
+  osTermination: l10n.t('the language server is still running; terminating it at the operating-system level'),
   // Even that was not honored within its grace window.
-  forcedTermination: l10n.t('the daemon did not stop; forcing termination'),
+  forcedTermination: l10n.t('the language server did not stop; forcing termination'),
 } as const;
 
 // RespawnNarration is what the client writes to the output channel while it
@@ -398,7 +398,7 @@ export class Daemon extends EventEmitter {
       return;
     }
     this.setState(DaemonState.Stopping);
-    this.rejectPending(new Error(l10n.t('daemon shutting down')));
+    this.rejectPending(new Error(l10n.t('the language server is shutting down')));
     await this.terminateSubprocess(/*cooperative=*/ true);
     this.setState(DaemonState.Stopped);
   }
@@ -409,7 +409,7 @@ export class Daemon extends EventEmitter {
   async restart(): Promise<void> {
     this.generation++;
     this.setState(DaemonState.Restarting);
-    this.rejectPending(new Error(l10n.t('daemon restarted')));
+    this.rejectPending(new Error(l10n.t('the language server restarted')));
     await this.terminateSubprocess();
     this.respawnTracker.reset();
     await this.spawnAndInitialize();
@@ -445,11 +445,11 @@ export class Daemon extends EventEmitter {
       switch (this.state) {
         case DaemonState.Stopped:
         case DaemonState.Stopping:
-          reject(new Error(l10n.t('daemon is {0}', this.state)));
+          reject(new Error(l10n.t('the language server is {0}', this.state)));
           return;
         case DaemonState.Starting: {
           if (this.startupQueue.length >= STARTUP_QUEUE_LIMIT) {
-            reject(new Error(l10n.t('daemon startup queue overflow')));
+            reject(new Error(l10n.t('the language server startup queue overflow')));
             return;
           }
           const queued: QueuedRequest = {
@@ -477,7 +477,7 @@ export class Daemon extends EventEmitter {
           return;
         }
         case DaemonState.Restarting:
-          reject(new Error(l10n.t('daemon is restarting; retry after restart completes')));
+          reject(new Error(l10n.t('the language server is restarting; retry after restart completes')));
           return;
         case DaemonState.Running:
           this.dispatch(method, params, wrappedResolve, wrappedReject, signal);

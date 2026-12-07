@@ -86,7 +86,7 @@ export async function readDaemonVersion(deps: VersionReadDeps): Promise<DaemonVe
   if (!payload.version) {
     return {
       kind: 'unreadable',
-      err: new Error(l10n.t('daemon version output missing `version` field')),
+      err: new Error(l10n.t('language server version output missing `version` field')),
     };
   }
   return { kind: 'reported', version: payload.version };
@@ -130,11 +130,11 @@ export async function checkDaemonVersion(deps: VersionCheckDeps): Promise<Versio
   }
   const reported = reading.version;
   if (reported === '(devel)' || reported === '(unknown)') {
-    return { kind: 'skipped', reason: l10n.t('daemon reports unreleased build ({0}); skipping compatibility check', reported) };
+    return { kind: 'skipped', reason: l10n.t('language server reports unreleased build ({0}); skipping compatibility check', reported) };
   }
   const parsed = semver.coerce(reported);
   if (!parsed) {
-    return { kind: 'skipped', reason: l10n.t('daemon version "{0}" does not parse as SemVer; skipping compatibility check', reported) };
+    return { kind: 'skipped', reason: l10n.t('language server version "{0}" does not parse as SemVer; skipping compatibility check', reported) };
   }
   if (semver.satisfies(parsed, deps.compatibilityRange)) {
     return { kind: 'match', version: reported };

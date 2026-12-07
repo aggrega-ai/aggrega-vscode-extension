@@ -2448,13 +2448,13 @@ async function runCompatibilityCheck(): Promise<void> {
   });
   switch (result.kind) {
     case 'match':
-      outputChannel?.appendLine(l10n.t('Aggrega daemon version {0} matches the declared compatibility range.', result.version));
+      outputChannel?.appendLine(l10n.t('Aggrega language server version {0} matches the declared compatibility range.', result.version));
       return;
     case 'mismatch':
       void vscode.window.showWarningMessage(
-        l10n.t("Aggrega daemon version {0} is outside the extension's declared compatibility range ({1}). Behavior may be unstable; switch the daemon to a version inside that range, or the extension to one that drives this daemon.", result.version, result.range),
+        l10n.t("Aggrega language server version {0} is outside the extension's declared compatibility range ({1}). Behavior may be unstable; switch the language server to a version inside that range, or the extension to one that drives this language server.", result.version, result.range),
       );
-      outputChannel?.appendLine(l10n.t('Aggrega daemon version {0} outside compatibility range {1}.', result.version, result.range));
+      outputChannel?.appendLine(l10n.t('Aggrega language server version {0} outside compatibility range {1}.', result.version, result.range));
       return;
     case 'skipped':
       outputChannel?.appendLine(l10n.t('Aggrega version check skipped: {0}', result.reason));
@@ -2557,7 +2557,7 @@ function registerStatusBarMenu(context: vscode.ExtensionContext): void {
       },
       { label: viewOutput, description: l10n.t('Open the Aggrega output channel') },
       { label: revealRoot, description: workspaceRootForCommands ?? l10n.t('Workspace not yet known') },
-      { label: showServerLog, description: l10n.t('Focus the daemon log') },
+      { label: showServerLog, description: l10n.t('Focus the language server log') },
     );
     const choice = await vscode.window.showQuickPick(items, { placeHolder: l10n.t('Aggrega: choose an action') });
     if (!choice) { return; }
@@ -2808,7 +2808,7 @@ function buildErrorContext(uri: vscode.Uri, whoAsked: WhoAsked): DaemonErrorCont
 // the daemon's resolution this removes).
 async function requestReleaseCandidates(): Promise<ReleaseCandidatesResponse> {
   if (!daemon || daemon.getState() !== DaemonState.Running) {
-    throw new Error(l10n.t('the Aggrega daemon is not running'));
+    throw new Error(l10n.t('the Aggrega language server is not running'));
   }
   return await daemon.request<ReleaseCandidatesResponse>('aggrega/releaseCandidates', {});
 }
@@ -2826,7 +2826,7 @@ async function requestReleaseCandidates(): Promise<ReleaseCandidatesResponse> {
 // reports the answer as unknown rather than falling back to a local guess.
 async function requestActiveRelease(): Promise<ActiveReleaseResponse> {
   if (!daemon || daemon.getState() !== DaemonState.Running) {
-    throw new Error(l10n.t('the Aggrega daemon is not running'));
+    throw new Error(l10n.t('the Aggrega language server is not running'));
   }
   return await daemon.request<ActiveReleaseResponse>('aggrega/activeRelease', {});
 }
