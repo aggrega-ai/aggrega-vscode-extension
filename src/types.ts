@@ -298,12 +298,17 @@ export type IrGraphResponse = wire.IrGraphResult;
 export type BuildNotice = wire.BuildNotice;
 
 // BuildPreviewResponse is the aggrega/buildPreview result: the output-relative
-// names of the artifacts a build of the requested Release would emit, and the
-// advisories that carry no document position.
+// names of the artifacts a build of the requested Release would emit, the
+// directory that build would write them into, and the advisories that carry no
+// document position.
 //
-// files are names rather than paths. That request writes nothing, so it has no
-// output root to resolve them against, and reporting one would name a location
-// nothing put a file at.
+// outputDirectory is the directory a build naming no outputParent writes into,
+// the one beneath the workspace root. That request writes nothing, so it names
+// the directory without creating it. Each entry in files is relative to it, as
+// on the build's answer. A build this extension sends names the folder the
+// reader has chosen to work from as its outputParent, so where that folder is
+// below the root the build writes into a different directory than the preview
+// names.
 export type BuildPreviewResponse = wire.BuildPreviewResult;
 
 // BuildResponse is the aggrega/build result: where the build wrote, the
@@ -312,8 +317,7 @@ export type BuildPreviewResponse = wire.BuildPreviewResult;
 //
 // outputDirectory is the absolute directory the artifacts landed in, so a report
 // of the build can say where to look. Each entry in files is relative to it,
-// which is what makes the two together an answer a reader can act on — and it is
-// why this response names a directory where the preview beside it cannot.
+// which is what makes the two together an answer a reader can act on.
 export type BuildResponse = wire.BuildResult;
 
 // DependencyResolutionReport is what a dependency resolution reports it did: the
