@@ -235,6 +235,23 @@ describe('findingsByFile', () => {
     assert.deepStrictEqual(byFile.get('/ws/x.yaml')!.map((s) => s.message), ['first', 'second']);
   });
 
+  // The Problems panel names the attachment in the entry's text, after the rule's
+  // own words, so a finding two attachments both raise reads as two findings from
+  // two sources. An entry the answer gives no origin is left untouched.
+  it('names the linter attachment after the rule\'s text, only where the answer carries one', () => {
+    const answer = partialAnswer({
+      files: [{
+        file: 'x.yaml',
+        diagnostics: [
+          { line: 1, column: 1, severity: 'warning', message: 'a note', origin: 'oci://registry.example/linter:1.0.0', source: 'aggrega-lint' },
+          { line: 1, column: 1, severity: 'warning', message: 'another note', source: 'aggrega-lint' },
+        ],
+      }],
+    });
+    const shapes = findingsByFile(answer, WORKSPACE_ROOT).get('/ws/x.yaml')!;
+    assert.deepStrictEqual(shapes.map((s) => s.message), ['a note (origin: oci://registry.example/linter:1.0.0)', 'another note']);
+  });
+
   it('publishes nothing for an answer carrying no findings', () => {
     assert.strictEqual(findingsByFile(partialAnswer({ checked: 127, findings: 0, files: [] }), WORKSPACE_ROOT).size, 0);
   });
@@ -346,6 +363,20 @@ describe('reportLines — each finding as the command line prints it, composed f
       'error: E0281 category-matches-directory: halting',
       'gibberish: r: unknown',
     ]);
+  });
+
+  // The command line ends a finding's row with the attachment's plugin URI when
+  // more than one linter attachment ran, and the answer carries it as `origin`
+  // only then. A finding without the key reads as it always has.
+  it('ends a finding\'s row with the linter attachment the answer names, and only then', () => {
+    const named = partialAnswer({
+      files: [{ file: 'x.yaml', diagnostics: [{ line: 1, column: 1, severity: 'warning', message: 'a note', code: 'name-shape', origin: 'oci://registry.example/linter:1.0.0', source: 'aggrega-lint' }] }],
+    });
+    const unnamed = partialAnswer({
+      files: [{ file: 'x.yaml', diagnostics: [{ line: 1, column: 1, severity: 'warning', message: 'a note', code: 'name-shape', source: 'aggrega-lint' }] }],
+    });
+    assert.deepStrictEqual(reportLines(named, WORKSPACE_ROOT), ['/ws/x.yaml:', 'warn: name-shape: a note (origin: oci://registry.example/linter:1.0.0)']);
+    assert.deepStrictEqual(reportLines(unnamed, WORKSPACE_ROOT), ['/ws/x.yaml:', 'warn: name-shape: a note']);
   });
 
   it('writes nothing for an answer with no findings', () => {

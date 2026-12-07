@@ -225,7 +225,8 @@ function addFindings(
     if (!group.file) { continue; }
     const shapes = (group.diagnostics ?? []).map((d) => {
       const shape = shapeForDaemonDiagnostic(d);
-      return suffix === '' ? shape : { ...shape, message: `${shape.message}${suffix}` };
+      const message = `${shape.message}${originClause(d)}${suffix}`;
+      return message === shape.message ? shape : { ...shape, message };
     });
     if (shapes.length === 0) { continue; }
     const file = absolutePathFor(workspaceRoot, group.file);
@@ -413,7 +414,8 @@ function documentLines(groups: readonly LintFileFindings[], workspaceRoot: strin
 // findingLine is the row the command line prints for one finding: the command
 // line's word for the finding's severity and a colon, then the short code of the
 // condition the finding's rule names and the finding's identity, each where the
-// answer carries one, then a colon closing them and the finding's own text. An
+// answer carries one, then a colon closing them, the finding's own text and, where
+// the answer names one, the linter attachment that raised it. An
 // identifier the answer does not carry is left out rather than stood in for, and
 // so is the colon that would close it: a finding carrying neither reads as its
 // tier's word, a colon and its text.
@@ -430,7 +432,18 @@ function documentLines(groups: readonly LintFileFindings[], workspaceRoot: strin
 function findingLine(d: wire.Diagnostic): string {
   const identifiers = [d.shortCode, d.code].filter((id): id is string => typeof id === 'string' && id !== '');
   const named = identifiers.length > 0 ? `${identifiers.map((id) => ` ${id}`).join('')}:` : '';
-  return `${commandLineSeverity(d.severity)}:${named} ${d.message}`;
+  return `${commandLineSeverity(d.severity)}:${named} ${d.message}${originClause(d)}`;
+}
+
+// originClause is what follows a finding's text when the answer names the linter
+// attachment that raised it: a space and the attachment's plugin URI in
+// parentheses after the word origin, the clause the command line ends the same
+// finding's row with. The answer carries the key only when more than one linter
+// attachment ran, so the clause is empty otherwise rather than invented. It is
+// the command line's wording stated again, held to the command line's row by the
+// parity spec, for the reason findingLine is.
+function originClause(d: wire.Diagnostic): string {
+  return typeof d.origin === 'string' && d.origin !== '' ? ` (origin: ${d.origin})` : '';
 }
 
 // commandLineSeverity is the word the command line opens a finding's row with,
