@@ -22,15 +22,13 @@ export type VersionCheckResult =
   | { kind: 'skipped'; reason: string }
   | { kind: 'error'; err: Error };
 
-// DaemonVersionPayload mirrors the wire shape emitted by
-// `aggrega version -o json`. camelCase per the Go ecosystem's
-// json.Marshal default convention; the same shape is pinned on the
-// daemon side by cmd/aggrega/version_test.go.
+// DaemonVersionPayload declares the one field this extension reads from
+// `aggrega version -o json`: `version`. The daemon's output carries more
+// (see `versionInfo` in cmd/aggrega/version.go), and the extra keys are
+// ignored here, so this interface is not a copy of that output. The daemon
+// side pins the `version` key in cmd/aggrega/version_test.go.
 export interface DaemonVersionPayload {
   version: string;
-  commit: string;
-  goVersion: string;
-  platform: string;
 }
 
 // SpawnFn is a test seam: production passes a wrapper around

@@ -186,6 +186,28 @@ describe('readDaemonVersion', () => {
     assert.deepStrictEqual(reading, { kind: 'reported', version: '(devel)' });
   });
 
+  // The payload carries keys this extension does not declare. Reading it must
+  // report the version and nothing else changes: the extra keys are ignored.
+  it('reads the version from a payload that carries keys it does not declare', async () => {
+    const payload = {
+      version: '0.9.0',
+      committed: '2026-12-01T00:00:00Z',
+      commit: '7a7dd003',
+      abiVersion: '1.0.0',
+      goVersion: 'go1.26.0',
+      platform: 'linux/amd64',
+      embeddedPlugins: [],
+    };
+    const reading = await readDaemonVersion({ binaryPath: 'aggrega', spawn: fakeSpawn(payload) });
+    assert.deepStrictEqual(reading, { kind: 'reported', version: '0.9.0' });
+    const verdict = await checkDaemonVersion({
+      binaryPath: 'aggrega',
+      compatibilityRange: '>=0.9.0',
+      spawn: fakeSpawn(payload),
+    });
+    assert.strictEqual(verdict.kind, 'match');
+  });
+
   it('is unreadable when the binary cannot be run', async () => {
     const reading = await readDaemonVersion({
       binaryPath: '/no/such/binary',
