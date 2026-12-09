@@ -89,7 +89,7 @@ describe('what tells a build request where to write', () => {
     );
   });
 
-  it('composes no destination for a preview, which writes nothing to have one', () => {
+  it('composes the preview destination by the same rule, folder and root as the build', () => {
     const source = sourceOf(EXTENSION);
     const block = blockAfter(source, PREVIEW_REQUEST);
     assert.ok(
@@ -102,23 +102,44 @@ describe('what tells a build request where to write', () => {
       'the extracted block does not reach the request it ends with, so the brace match is '
       + 'wrong and nothing measured over it means anything',
     );
-    // A preview reports what a build would write and writes none of it, so it
-    // has no destination to name. The declared parameter type already refuses
-    // the key; this is the wiring saying the same thing, so a destination cannot
-    // arrive here by being computed and then discarded.
+    // A preview names the directory a build sent the same value writes into, so
+    // a preview and a build of one Release must name one directory: the preview
+    // reads the same rule, the same chosen folder and the same anchored root.
     assert.ok(
-      !block.includes(DESTINATION_RULE),
-      'a preview request composes a destination, and a request that writes nothing has '
-      + 'nowhere to write it',
+      block.includes(DESTINATION_RULE),
+      'a preview request no longer composes a destination, so it names no output directory '
+      + 'while the build beside it does',
     );
-    // The negative control the absence needs: the same reading over the BUILD's
-    // block finds the rule, so a clean absence here is about the preview rather
-    // than about a pattern that never matches.
+    assert.ok(
+      block.includes(CHOSEN_FOLDER),
+      'the preview destination is no longer derived from the folder the reader CHOSE, so it '
+      + 'can differ from the directory the build writes into',
+    );
+    assert.ok(
+      block.includes(ANCHORED_ROOT),
+      'the preview destination is no longer taken relative to the root the language server '
+      + 'answered with, so it may be relative to a different place than the build\'s',
+    );
+    // The anchoring's own folder is the other candidate; reading it here would
+    // name an unchosen folder wherever it differs from the chosen one.
+    assert.ok(
+      !block.includes(ANCHORING_FOLDER),
+      'the preview destination is derived from the folder the anchoring settled on rather '
+      + 'than the one the reader chose, so it names a different directory than the build',
+    );
+    // The negative control the absence needs: the token IS present in this
+    // module, and the build's block carries the rule, so the readings above
+    // measure the blocks rather than names that occur nowhere.
+    assert.ok(
+      source.includes(ANCHORING_FOLDER),
+      `${ANCHORING_FOLDER} occurs nowhere in ${EXTENSION}, so its absence from the preview `
+      + 'block proves nothing',
+    );
     const buildBlock = blockAfter(source, BUILD_REQUEST);
     assert.ok(
       buildBlock !== null && buildBlock.includes(DESTINATION_RULE),
-      'the destination rule is found in neither block, so its absence from the preview '
-      + 'measures nothing',
+      'the destination rule is not found in the build block, so the preview block is compared '
+      + 'against a build that composes one',
     );
   });
 });
