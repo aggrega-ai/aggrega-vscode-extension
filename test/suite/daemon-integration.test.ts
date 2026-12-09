@@ -81,7 +81,7 @@ describe('Daemon integration (real aggrega serve)', function () {
     await daemon.stop();
     await assert.rejects(
       () => daemon.request('aggrega/validate', { file: '/nonexistent.yaml', content: '' }),
-      /daemon is Stopped/,
+      /the language server is Stopped/,
     );
   });
 
