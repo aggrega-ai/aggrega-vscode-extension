@@ -412,6 +412,9 @@ export async function storefrontChecks(ctx: SuiteContext, referenceFolder: strin
 
   // ---- diagnostics across a cascade ----
   const referenceModule = path.join(referenceFolder, path.relative(ctx.folder, moduleFile));
+  // The compiler names a file inside the workspace relative to its root, so an entry
+  // naming the module carries this tail whether or not the root precedes it.
+  const moduleTail = path.relative(ctx.folder, moduleFile).split(path.sep).join('/');
   const referenceAggregate = path.join(referenceFolder, 'aggregate.yaml');
   await c.run('problems.cascade-names-the-entity-that-broke', {
     expected: 'with the Aggregate open, deleting metadata.version from the module it imports and saving that file, then pressing Validate with the Aggregate in front, files on the Aggregate the compiler\'s answer for it, which names the module\'s file and its missing metadata.version',
@@ -431,7 +434,7 @@ export async function storefrontChecks(ctx: SuiteContext, referenceFolder: strin
       // verdict rests on what Validate reports. So it is watched for a stated 10 s:
       // a guard would make every run where it does not arrive wait the guard out.
       await open(ctx, aggregate);
-      const unasked = await until('the cascade reaching the Aggregate unasked', stated(10000), () => diagnostics(ctx, aggregate), (v) => v.some((d) => d.message.includes(moduleFile))).then(() => true, () => false);
+      const unasked = await until('the cascade reaching the Aggregate unasked', stated(10000), () => diagnostics(ctx, aggregate), (v) => v.some((d) => d.message.includes(moduleTail))).then(() => true, () => false);
       // The reference: the same document against the same broken module on disk.
       fs.writeFileSync(referenceModule, fs.readFileSync(moduleFile, 'utf8'));
       const answer = await referenceAnswer({ binary: bin, root: referenceFolder, method: 'aggrega/validate', params: buildValidateParams(referenceAggregate, fs.readFileSync(aggregate, 'utf8'), RELEASE), home: ctx.home, table: ctx.s.table, log: ctx.cliLog });
@@ -439,8 +442,8 @@ export async function storefrontChecks(ctx: SuiteContext, referenceFolder: strin
       const mark = (await toasts(ctx.d)).length;
       await pressOperation(ctx.d, await commandsPanel(ctx.d), 'aggrega.op.validate');
       const report = await waitToast(ctx.d, 'the validation ending in a sentence', mark, (t) => t.message.startsWith('Aggrega: validated aggregate.yaml'), 30000).then((t) => t.message, () => '');
-      const after = await until('the Aggregate\'s entries after Validate', 20000, () => diagnostics(ctx, aggregate), (v) => v.some((d) => d.message.includes(moduleFile)));
-      const naming = after.find((d) => d.message.includes(moduleFile));
+      const after = await until('the Aggregate\'s entries after Validate', 20000, () => diagnostics(ctx, aggregate), (v) => v.some((d) => d.message.includes(moduleTail)));
+      const naming = after.find((d) => d.message.includes(moduleTail));
       const words = naming !== undefined && ref.includes(naming.message);
       const namesField = naming !== undefined && naming.message.includes('metadata.version');
       await putBack(ctx, moduleFile, removed);
