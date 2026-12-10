@@ -79,7 +79,7 @@ export async function welcomeConfiguredChecks(ctx: SuiteContext, opts: { missing
     plant: 'in the scratch copy, out/src/get-started-steps.js with the registry step met only where two registries are named',
   }, async () => {
     const doc = await welcomePage(ctx, 60000);
-    const page = await until('every step reading met', 30000, () => readPage(doc), (p) => p.steps.every((s) => s.met)).catch(() => readPage(doc));
+    const page = await until('every step reading met', 30000, () => readPage(doc), (p) => p.steps.every((s) => s.met && s.badge === STANDING_MET)).catch(() => readPage(doc));
     arrived = page;
     const want: Record<string, string> = {
       workspace: `${SELECTED_LEAD}${ctx.folder}`,
