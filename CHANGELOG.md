@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - The extension's own words show in Bengali when VS Code's display language is Bengali.
+- The extension's own words show in Urdu when VS Code's display language is Urdu.
 
 ## [0.10.5] - 2026-11-27
 
