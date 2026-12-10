@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- The extension's own words show in Bengali when VS Code's display language is Bengali.
+
 ## [0.10.5] - 2026-11-27
 
 ## [0.10.4] - 2026-11-26
