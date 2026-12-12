@@ -349,7 +349,7 @@ export const WORKSPACE_CATALOG_DIR = 'catalog-compose';
 // the catalog input. A scratch home holds no credential for the hub, so the copy
 // carries it in the root catalog directory, which ends every Release's list of
 // catalog directories, the mapped ones' included.
-const HUB_COMPONENT = path.join('component', 'core', 'devtool', 'adminer', '1.0.0', 'component.yaml');
+const HUB_COMPONENT = path.join('component', 'core', 'devtool', 'adminer', '1.1.0', 'component.yaml');
 
 // The line the example's configuration opens its map with, which the copy's
 // workspace-level list is written above.
