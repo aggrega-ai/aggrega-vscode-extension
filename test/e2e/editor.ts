@@ -79,15 +79,28 @@ export function scratchHomeOf(root: ScenarioRoot): ScratchHome {
   return { home: root.home, tmp: root.tmp };
 }
 
+// SCRATCH_MANIFEST_MARK is the semver build metadata the scratch copy's manifest version carries.
+export const SCRATCH_MANIFEST_MARK = '+scratch-copy';
+
 // copyExtension copies the compiled extension into the scratch root, so another
 // actor rebuilding the repository's output mid-run cannot change what is under
 // test. It copies what the packaged extension carries from the compiled output —
 // everything under out/ except the test outputs — with the manifest, the
 // manifest's text and its translations, the runtime bundles, the media and the
 // build stamp, and links the dependencies rather than copying them.
+//
+// The copy's manifest declares its version with SCRATCH_MANIFEST_MARK appended.
+// A checkout sitting exactly on its release tag is described by that tag, which is
+// the manifest's own number, so the stamp and the manifest would read the same and
+// a check that the page shows the stamp and not the manifest's number could not tell
+// them apart. The mark keeps the two readings distinct in the copy under test only;
+// the repository's manifest, the stamp and a packaged or installed extension are
+// untouched.
 export function copyExtension(extensionDir: string, dest: string): void {
   fs.mkdirSync(dest, { recursive: true });
-  fs.copyFileSync(path.join(extensionDir, 'package.json'), path.join(dest, 'package.json'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(extensionDir, 'package.json'), 'utf8')) as { version: string };
+  manifest.version = `${manifest.version}${SCRATCH_MANIFEST_MARK}`;
+  fs.writeFileSync(path.join(dest, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   for (const carried of localizationPaths(extensionDir)) {
     fs.cpSync(path.join(extensionDir, carried), path.join(dest, carried), { recursive: true });
   }
