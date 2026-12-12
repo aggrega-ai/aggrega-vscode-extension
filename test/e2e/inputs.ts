@@ -108,6 +108,8 @@ export function defaultEditorDir(extensionDir: string): string {
 export interface InputsNeeded {
   catalog: 'required' | 'optional';
   registryServer: boolean;
+  // editor is false for a command that launches none: the fixture precheck.
+  editor?: boolean;
 }
 
 const EVERY_INPUT: InputsNeeded = { catalog: 'required', registryServer: true };
@@ -117,6 +119,7 @@ const EVERY_INPUT: InputsNeeded = { catalog: 'required', registryServer: true };
 // reads either, and each says so where a report prints it.
 const NOT_GIVEN_CATALOG: Inputs['catalog'] = { dir: '', commit: 'none given', uncommitted: false };
 const NOT_USED_REGISTRY_SERVER: Inputs['registryServer'] = { path: '', version: 'not used' };
+const NOT_USED_EDITOR: Inputs['editor'] = { dir: '', executable: '', version: 'not used', commit: 'not used' };
 
 // catalogGiven says whether an input set carries a catalog, rather than the stand-in
 // for one a command was not given.
@@ -132,7 +135,7 @@ export function checkInputs(opts: InputOptions, needed: InputsNeeded = EVERY_INP
   const compiler = checkCompiler(opts, refusals);
   const catalog = needed.catalog === 'optional' && opts.catalog === undefined ? NOT_GIVEN_CATALOG : checkCatalog(opts.catalog, refusals);
   const registryServer = needed.registryServer ? checkRegistryServer(opts.registryServer, refusals) : NOT_USED_REGISTRY_SERVER;
-  const editor = checkEditor(opts.editor ?? defaultEditorDir(opts.extension), refusals);
+  const editor = needed.editor === false ? NOT_USED_EDITOR : checkEditor(opts.editor ?? defaultEditorDir(opts.extension), refusals);
   const importerCatalog = opts.importerCatalog === undefined ? null : checkImporterCatalog(opts.importerCatalog, refusals);
   if (refusals.length > 0 || !extension || !compiler || !catalog || !registryServer || !editor || (opts.importerCatalog !== undefined && !importerCatalog)) {
     return { refusals };

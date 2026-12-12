@@ -6,13 +6,13 @@ import * as path from 'path';
 
 import { CheckResult, Checks, EnoughReported, sealDeclarations, suitePassed, tally } from './checks';
 import { makeScratchHome, ScratchHome } from './cli';
-import { createScenarioRoot, ScenarioRoot, scratchHomeOf } from './editor';
+import { createScenarioRoot, ScenarioRoot, scratchHomeOf, scratchManifestVersion } from './editor';
 import {
   copyLockfile, FixtureError, FixtureProof, IMPORT_DIFY_SOURCE, MYSQL_EXAMPLE, placeDocsExample, placeEmptyBeneathWorkspace, placeFolder, placeImportSource, placeOwnCatalogs,
   placeSecondAggregate, placeSelectionReadings, placeUnanchored, placeWorkspaceAbove, proveImporterCatalog, proveMissing, proveUnreachable, readTree, Tree,
   UNREACHABLE_HOST, writeLockfile,
 } from './fixtures';
-import { Inputs, REPO_ROOT } from './inputs';
+import { Inputs, recipeAnswer, REPO_ROOT } from './inputs';
 import { placeLayouts, POSTGRES_EXAMPLE, proveNothingAbove } from './layouts';
 import { LEVEL_OBSERVERS } from './levels';
 import { applyPlant, Plant } from './plants';
@@ -37,6 +37,7 @@ import { AUTHORING_RELEASE_CHECKS, authoringReleaseChecks, NO_WORKSPACE_CHECKS, 
 import { ProcessTable } from './processes';
 import { populateRegistry, registerAsDefault, ScratchRegistry, startRegistry, startStubRegistries, StubRegistries } from './registry';
 import { bringUp, DisplayReading, Scenario, ScenarioEnd, tearDown } from './scenario';
+import { referenceAnswer } from './reference';
 import { makeContext, SuiteContext } from './suite-context';
 import { gatewayChecks, GATEWAY_CHECKS } from './suite-gateway';
 import {
@@ -46,7 +47,7 @@ import {
 import { GRAPH_PANEL_CHECKS, graphPanelChecks, RELEASE } from './suite-graph-panel';
 import { KILLED_CHECKS, KILLED_SETTINGS, killedChecks } from './suite-killed';
 import { LEVELS_CHECKS, levelsChecks } from './suite-levels';
-import { OFFLINE_RELEASES, OWN_CATALOGS_CHECKS, ownCatalogsChecks } from './suite-own-catalogs';
+import { AnsweredPass, OFFLINE_RELEASES, OWN_CATALOGS_CHECKS, ownCatalogsChecks, passesNotComposed } from './suite-own-catalogs';
 import { PROBES_CHECKS, probesChecks } from './suite-probes';
 import { GRAPH_RELEASE, SELECTED_RELEASE_CHECKS, selectedReleaseChecks } from './suite-selected-release';
 import { READINESS_CHECKS, readinessChecks } from './suite-readiness';
@@ -55,7 +56,7 @@ import { storefrontChecks, STOREFRONT_CHECKS } from './suite-storefront';
 import { TOP_LEVEL_ATTACH_CHECKS, topLevelAttachChecks } from './suite-top-level-attach';
 import { TWO_WORKSPACES_CHECKS, twoWorkspacesChecks } from './suite-two-workspaces';
 import { CONFIGURED_HOST, WELCOME_CONFIGURED_CHECKS, welcomeConfiguredChecks } from './suite-welcome-configured';
-import { WELCOME_EMPTY_FOLDER_CHECKS, welcomeEmptyFolderChecks } from './suite-welcome-empty-folder';
+import { manifestNotToldApart, WELCOME_EMPTY_FOLDER_CHECKS, welcomeEmptyFolderChecks } from './suite-welcome-empty-folder';
 import { WELCOME_MIXED_CHECKS, welcomeMixedChecks } from './suite-welcome-mixed';
 import { placeNotABinary, placeSecondCompiler, registerWithNoTrust, SecondCompiler } from './welcome';
 import { RanOut, ranOutMark, ranOutSince } from './workbench';
@@ -150,12 +151,12 @@ interface ScenarioResult {
 interface PlantOutcome { check: string; verdict: string; moved: boolean }
 
 // Prepared is what a scenario's preparation built before the launch.
-interface Prepared { folder: string; fixtures: FixtureProof[]; extra?: Record<string, unknown> }
+export interface Prepared { folder: string; fixtures: FixtureProof[]; extra?: Record<string, unknown> }
 
 // ScenarioPlan is one scenario: its fixtures, the settings it changes, and its
 // checks, named ahead so a fixture that cannot be built still reports each of
 // them as not run.
-interface ScenarioPlan {
+export interface ScenarioPlan {
   name: string;
   checks: readonly string[];
   settings?: Record<string, unknown>;
@@ -167,11 +168,16 @@ interface ScenarioPlan {
   environment?: Readonly<Record<string, string>>;
   prepare: (root: ScenarioRoot, home: ScratchHome, log: string) => Promise<Prepared>;
   body: (ctx: SuiteContext, prepared: Prepared) => Promise<void>;
+  // precheck reads what the compiler says about the prepared fixtures, with no
+  // editor running, and returns each way that answer leaves a check of this
+  // scenario unable to run: the preconditions its checks state, held to the same
+  // function the check holds them to.
+  precheck?: (prepared: Prepared, root: ScenarioRoot, home: ScratchHome, log: string) => Promise<string[]>;
   // cleanup stops what the preparation started beside the editor.
   cleanup?: (prepared: Prepared | null) => Promise<void>;
 }
 
-function plans(inputs: Inputs): ScenarioPlan[] {
+export function plans(inputs: Inputs): ScenarioPlan[] {
   const bin = inputs.compiler.path;
   return [
     {
@@ -279,6 +285,13 @@ function plans(inputs: Inputs): ScenarioPlan[] {
         return { folder: layout.folder, fixtures, extra: { reference: reference.folder } };
       },
       body: (ctx, p) => ownCatalogsChecks(ctx, p.extra?.reference as string),
+      precheck: async (p, root, home, log) => {
+        const answer = await referenceAnswer({ binary: bin, root: p.extra?.reference as string, method: 'aggrega/lint', params: {}, home, table: new ProcessTable(path.join(root.dir, 'precheck-processes.json')), log });
+        if (!answer.ok) { return [`the language server gave no answer to the whole-catalog check over the reference copy: ${answer.error.message}`]; }
+        const passes = ((answer.result as { passes?: AnsweredPass[] | null }).passes ?? []);
+        const uncomposed = passesNotComposed(passes);
+        return uncomposed.length === 0 ? [] : [`the whole-catalog check over the reference copy answers a pass the lint checks do not compose, one with findings or one that read nothing: ${JSON.stringify(uncomposed)}`];
+      },
     },
     {
       name: 'releases-with-own-catalogs-selected-release',
@@ -1048,6 +1061,67 @@ export async function runSuite(opts: { inputs: Inputs; runDir: string; driverNam
     ? outcomes.every((o) => o.moved) && fixturesFailed.length === 0
     : suitePassed(results, fixturesFailed.length);
   return { data, summary, allPassed };
+}
+
+// PrecheckRefusal is one way a scenario's checks could not run, found before any
+// editor started: the scenario, what was wrong, and the checks that would have been
+// reported not run, or failed, for it.
+// PRECHECK_WORKERS is how many scenarios' preparations the precheck runs at once.
+const PRECHECK_WORKERS = 4;
+
+export interface PrecheckRefusal { scenario: string; reason: string; checks: readonly string[] }
+
+// precheckFixtures builds every scenario's fixtures with the compiler under test,
+// as each scenario's preparation builds them, and holds what the compiler says
+// about them to the preconditions the scenario's checks state, with no editor
+// started. It reads no check's expectation: a check's own wait on what the editor
+// draws is for the suite alone. A scenario the compiler leaves unable to run is
+// returned with the checks it names, in the order the scenarios run.
+export async function precheckFixtures(opts: { inputs: Inputs; runDir: string; only?: string[] }): Promise<PrecheckRefusal[]> {
+  const refusals: PrecheckRefusal[] = [];
+  const build = precheckBuild(opts.inputs);
+  if (build !== null) { refusals.push({ scenario: 'the copy under test', reason: build, checks: ['welcome-page.foot-names-both-versions-on-one-line', 'welcome-page.names-the-extension-build'] }); }
+  const all = plans(opts.inputs);
+  const unknown = (opts.only ?? []).filter((n) => !all.some((p) => p.name === n));
+  if (unknown.length > 0) { throw new Error(`unknown scenario ${unknown.join(', ')}; the scenarios are ${all.map((p) => p.name).join(', ')}`); }
+  const chosen = opts.only && opts.only.length > 0 ? all.filter((p) => opts.only?.includes(p.name)) : all;
+  // Each scenario's preparation writes beneath a root of its own and shares nothing
+  // with another, so a few run at once; the findings are kept in the scenarios' order.
+  const found: PrecheckRefusal[][] = chosen.map(() => []);
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let i = next++; i < chosen.length; i = next++) {
+      const plan = chosen[i];
+      const root = createScenarioRoot(opts.runDir, plan.name);
+      const home = scratchHomeOf(root);
+      const log = path.join(root.logs, 'cli.log');
+      let prepared: Prepared | null = null;
+      try {
+        prepared = await plan.prepare(root, home, log);
+        const reasons = plan.precheck === undefined ? [] : await plan.precheck(prepared, root, home, log);
+        for (const reason of reasons) { found[i].push({ scenario: plan.name, reason, checks: plan.checks }); }
+      } catch (err) {
+        const reason = err instanceof FixtureError ? `the fixture "${err.fixture}" could not be built: ${err.step}` : `the preparation stopped: ${err instanceof Error ? err.stack ?? err.message : String(err)}`;
+        found[i].push({ scenario: plan.name, reason, checks: plan.checks });
+      }
+      if (plan.cleanup) { await plan.cleanup(prepared).catch(() => undefined); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PRECHECK_WORKERS, chosen.length) }, () => worker()));
+  refusals.push(...found.flat());
+  return refusals;
+}
+
+// precheckBuild says why the checks of the welcome page's foot could not run for
+// the copy under test, or is null where they can: the manifest of the scratch copy
+// told apart from the build stamp and the compiler's version, and the stamp the one
+// the compiler's build-provenance recipe answers for the extension's checkout.
+function precheckBuild(inputs: Inputs): string | null {
+  const apart = manifestNotToldApart(scratchManifestVersion(inputs.extension.dir), inputs.extension.buildStamp, inputs.compiler.version);
+  if (apart !== null) { return apart; }
+  const now = recipeAnswer(inputs.extension.dir);
+  if ('failure' in now) { return `the build stamp ${inputs.extension.buildStamp} cannot be held to the build-provenance recipe: ${now.failure}`; }
+  return now.version === inputs.extension.buildStamp ? null : `the build stamp (${inputs.extension.buildStamp}) is not what the build-provenance recipe answers for the extension's checkout now (${now.version})`;
 }
 
 // cannotRunHereSection lists, apart from the scenarios' own lines, every check

@@ -193,6 +193,16 @@ const REGISTRY_STEP_READ = Judgement.declare('welcome-page.registry-step-read-be
   question: 'Reading this step before pressing anything, on a machine that already has a configuration file: can you tell which of the three buttons is yours? Does any sentence say seeding replaces a file, or that the way past its refusal is at the command line?',
 });
 
+// manifestNotToldApart says why a reading of the manifest's number could not be
+// told apart from the build stamp or the compiler's version, or is null where it
+// can. The check of the welcome page's foot holds the copy under test to it, and so
+// does the fixture precheck, before any editor starts.
+export function manifestNotToldApart(manifest: string, stamp: string, compiler: string): string | null {
+  return manifest === stamp || manifest === compiler
+    ? `the manifest's number (${manifest}) equals the build stamp (${stamp}) or the compiler's version (${compiler}), so a reading of it could not be told apart from either`
+    : null;
+}
+
 export async function welcomeEmptyFolderChecks(ctx: SuiteContext, opts: { registry: ScratchRegistry; second: SecondCompiler; beside: string }): Promise<void> {
   const c = ctx.checks;
   const bin = ctx.inputs.compiler.path;
@@ -644,7 +654,8 @@ export async function welcomeEmptyFolderChecks(ctx: SuiteContext, opts: { regist
     plant: 'in the scratch copy, out/src/extension.js with the compiler reading taken from the manifest\'s number',
   }, async () => {
     need(anchored, 'no language server was started, so there is no compiler to read');
-    need(manifestVersion !== ctx.inputs.extension.buildStamp && manifestVersion !== pinVersion, `the manifest's number (${manifestVersion}) equals the build stamp (${ctx.inputs.extension.buildStamp}) or the compiler's version (${pinVersion}), so a reading of it could not be told apart from either`);
+    const alike = manifestNotToldApart(manifestVersion, ctx.inputs.extension.buildStamp, pinVersion);
+    need(alike === null, alike ?? '');
     await frontPage(ctx);
     const v = await until('the compiler reading naming a version', 20000, async () => (await pageNow(ctx)).versions, (x) => x.length === 2 && x[1].value !== VERSION_NOT_REPORTED).catch(async () => (await pageNow(ctx)).versions);
     const page = await pageNow(ctx);

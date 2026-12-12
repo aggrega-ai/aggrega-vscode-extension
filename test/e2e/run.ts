@@ -106,7 +106,7 @@ import { runSuite, SCENARIO_CHECKS } from './suite';
 
 const DRIVERS = ['playwright-devtools', 'playwright-electron'];
 
-interface Options {
+export interface Options {
   command: string;
   positional: string[];
   scratch?: string;
@@ -120,7 +120,7 @@ interface Options {
   inputs: Omit<InputOptions, 'scratch'>;
 }
 
-function parseArgs(argv: string[]): Options {
+export function parseArgs(argv: string[]): Options {
   const [command = '', ...rest] = argv;
   const flags: Record<string, string> = {};
   const positional: string[] = [];
@@ -165,9 +165,9 @@ function resolved(p: string | undefined): string | undefined {
   return p === undefined ? undefined : path.resolve(p);
 }
 
-class Usage extends Error {}
+export class Usage extends Error {}
 
-class Refused extends Error {
+export class Refused extends Error {
   constructor(readonly lines: string[]) { super(lines.join('\n')); }
 }
 
@@ -528,24 +528,28 @@ async function main(): Promise<number> {
   }
 }
 
-main().then((rc) => process.exit(rc), (err: unknown) => {
-  if (err instanceof Refused) {
-    process.stderr.write(`${err.lines.join('\n')}\n`);
-    process.exit(2);
-  }
-  if (err instanceof PlantRefused) {
-    // A plant refused inside a scenario is reported by the scenario; one that
-    // reaches here was refused before anything launched.
-    process.stderr.write(`refused: ${err.message}\n`);
-    process.exit(2);
-  }
-  if (err instanceof Usage) {
-    process.stderr.write(`${err.message}\nsee the header of test/e2e/run.ts for the commands and options\n`);
-    process.exit(2);
-  }
-  process.stderr.write(`${err instanceof Error ? err.stack ?? err.message : String(err)}\n`);
-  for (const t of active) {
-    for (const r of t.alive()) { try { process.kill(r.pid, 'SIGKILL'); } catch { /* gone */ } }
-  }
-  process.exit(1);
-});
+// The runner starts only when it is the program run; the fixture precheck reads
+// its option parsing and its refusals from here without starting it.
+if (require.main === module) {
+  main().then((rc) => process.exit(rc), (err: unknown) => {
+    if (err instanceof Refused) {
+      process.stderr.write(`${err.lines.join('\n')}\n`);
+      process.exit(2);
+    }
+    if (err instanceof PlantRefused) {
+      // A plant refused inside a scenario is reported by the scenario; one that
+      // reaches here was refused before anything launched.
+      process.stderr.write(`refused: ${err.message}\n`);
+      process.exit(2);
+    }
+    if (err instanceof Usage) {
+      process.stderr.write(`${err.message}\nsee the header of test/e2e/run.ts for the commands and options\n`);
+      process.exit(2);
+    }
+    process.stderr.write(`${err instanceof Error ? err.stack ?? err.message : String(err)}\n`);
+    for (const t of active) {
+      for (const r of t.alive()) { try { process.kill(r.pid, 'SIGKILL'); } catch { /* gone */ } }
+    }
+    process.exit(1);
+  });
+}

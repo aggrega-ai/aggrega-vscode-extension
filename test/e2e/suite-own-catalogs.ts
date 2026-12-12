@@ -184,7 +184,16 @@ interface ReleaseBuilt { release: string; passed: boolean; seen: string; tree: T
 
 // AnsweredPass is one pass of the language server's answer to the whole-catalog
 // conventions check, as much of it as the checks read.
-interface AnsweredPass { releases: string[]; catalogDirs: string[]; checked: number; findings: number }
+export interface AnsweredPass { releases: string[]; catalogDirs: string[]; checked: number; findings: number }
+
+// passesNotComposed are the passes of the answer over the reference copy that the
+// conventions checks do not compose: one that carries a finding, and one that read
+// no directory. The checks are written for the example's catalogs, which carry no
+// conventions finding, so the checks hold the answer to this, and so does the
+// fixture precheck, before any editor starts.
+export function passesNotComposed(passes: readonly AnsweredPass[]): AnsweredPass[] {
+  return passes.filter((p) => p.findings > 0 || p.catalogDirs.length === 0);
+}
 
 // PASS_HEADING matches the line a pass is opened with, and takes from it the
 // directories it names as read.
@@ -260,7 +269,7 @@ async function lintChecks(ctx: SuiteContext, reference: string): Promise<void> {
     // Written for the example's catalogs, which carry no conventions finding: an
     // answer that does is one this check does not compose, and it says so rather
     // than passing over lines it never read.
-    const uncomposed = passes.filter((p) => p.findings > 0 || p.catalogDirs.length === 0);
+    const uncomposed = passesNotComposed(passes);
     need(uncomposed.length === 0, `the reference answer carries a pass this check does not compose — one with findings, or one that read nothing: ${JSON.stringify(uncomposed)}`);
     const cli = await runCompiler(bin, ['--offline', 'lint'], { cwd: reference, home: ctx.home, boundMs: 120000, log: ctx.cliLog });
     const cliHeadings = cli.stdout.split('\n').filter((l) => PASS_HEADING.test(l));
