@@ -472,4 +472,26 @@ describe('the configuration surface generated from a schema', () => {
     assert.strictEqual(controlAt(schema, 'here').description, 'what this use of the shape means');
     assert.strictEqual(controlAt(schema, 'there').description, 'what the shape is in general');
   });
+
+  it('follows a reference to the entry shape another property declares', () => {
+    // A list may reuse the entry shape of a sibling list by pointing at it rather
+    // than through the shared definitions; the entry's fields are drawn the same.
+    const schema = {
+      type: 'object',
+      properties: {
+        base: {
+          type: 'array',
+          items: { type: 'object', properties: { uri: { type: 'string', description: 'which' } } },
+        },
+        extra: { type: 'array', items: { $ref: '#/properties/base/items' } },
+        dangling: { type: 'array', items: { $ref: '#/properties/nothing/items' } },
+      },
+    };
+    const fields = (name: string): string[] =>
+      (controlAt(schema, name).itemFields ?? []).map((f) => dottedPath(f.path));
+    assert.deepStrictEqual(fields('base'), ['base.[].uri']);
+    assert.deepStrictEqual(fields('extra'), ['extra.[].uri']);
+    // A pointer that reaches nothing is drawn as the shape it cannot read.
+    assert.strictEqual(controlAt(schema, 'dangling').kind, 'unsupported');
+  });
 });

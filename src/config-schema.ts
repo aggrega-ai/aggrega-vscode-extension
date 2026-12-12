@@ -118,8 +118,7 @@ export const MAP_KEY_MARKER = '<key>';
 export function configSurface(schema: unknown): ConfigSurface {
   const root = asNode(schema);
   if (!root || !root.properties) { return { controls: [], sections: [] }; }
-  const defs = root.$defs ?? {};
-  return walk(root, [], defs);
+  return walk(root, [], root);
 }
 
 // walk turns one node's properties into controls and sections.
@@ -128,12 +127,12 @@ export function configSurface(schema: unknown): ConfigSurface {
 // descended into; everything else becomes a control. The test is the declaration's
 // own structure, so a group added to the schema nests here without this function
 // learning its name.
-function walk(node: SchemaNode, path: string[], defs: Record<string, SchemaNode>): ConfigSurface {
+function walk(node: SchemaNode, path: string[], root: SchemaNode): ConfigSurface {
   const controls: ConfigControl[] = [];
   const sections: ConfigSection[] = [];
 
   for (const [name, declared] of Object.entries(node.properties ?? {})) {
-    const resolved = deref(declared, defs);
+    const resolved = deref(declared, root);
     const here = [...path, name];
     // The description is read from the declaration first and the referenced
     // definition second. A declaration that references a shared definition may
@@ -143,7 +142,7 @@ function walk(node: SchemaNode, path: string[], defs: Record<string, SchemaNode>
     const description = text(declared.description) ?? text(resolved.description) ?? '';
 
     if (resolved.properties) {
-      const nested = walk(resolved, here, defs);
+      const nested = walk(resolved, here, root);
       sections.push({
         path: here,
         label: labelFor(name),
@@ -153,7 +152,7 @@ function walk(node: SchemaNode, path: string[], defs: Record<string, SchemaNode>
       });
       continue;
     }
-    controls.push(control(here, name, description, declared, resolved, defs));
+    controls.push(control(here, name, description, declared, resolved, root));
   }
 
   return { controls, sections };
@@ -166,9 +165,9 @@ function control(
   description: string,
   declared: SchemaNode,
   resolved: SchemaNode,
-  defs: Record<string, SchemaNode>,
+  root: SchemaNode,
 ): ConfigControl {
-  const kind = kindOf(resolved, defs);
+  const kind = kindOf(resolved, root);
   // A default declared on the local use of a shared definition overrides the
   // definition's own, for the same reason a local description does.
   const hasDefault = 'default' in declared || 'default' in resolved;
@@ -190,14 +189,14 @@ function control(
     if (typeof resolved.maximum === 'number') { base.maximum = resolved.maximum; }
   }
   if (kind === 'collection') {
-    const item = deref(resolved.items ?? {}, defs);
-    base.itemFields = entryFields(item, [...path, ITEM_MARKER], defs);
+    const item = deref(resolved.items ?? {}, root);
+    base.itemFields = entryFields(item, [...path, ITEM_MARKER], root);
   }
   if (kind === 'map') {
     const entry = typeof resolved.additionalProperties === 'object'
-      ? deref(resolved.additionalProperties, defs)
+      ? deref(resolved.additionalProperties, root)
       : {};
-    base.itemFields = entryFields(entry, [...path, MAP_KEY_MARKER], defs);
+    base.itemFields = entryFields(entry, [...path, MAP_KEY_MARKER], root);
   }
   return base;
 }
@@ -212,9 +211,9 @@ function control(
 function entryFields(
   entry: SchemaNode,
   path: string[],
-  defs: Record<string, SchemaNode>,
+  root: SchemaNode,
 ): ConfigControl[] {
-  const walked = walk(entry, path, defs);
+  const walked = walk(entry, path, root);
   return [...walked.controls, ...walked.sections.flatMap(flatten)];
 }
 
@@ -232,7 +231,7 @@ function flatten(section: ConfigSection): ConfigControl[] {
 // the whole of what may be written. Order matters here: a string carrying an enum
 // is a choice rather than a text box, and testing the enum first is what makes
 // that so.
-function kindOf(node: SchemaNode, defs: Record<string, SchemaNode>): ControlKind {
+function kindOf(node: SchemaNode, root: SchemaNode): ControlKind {
   if (Array.isArray(node.enum) && node.enum.length > 0) { return 'choice'; }
   const type = Array.isArray(node.type) ? node.type[0] : node.type;
   switch (type) {
@@ -244,7 +243,7 @@ function kindOf(node: SchemaNode, defs: Record<string, SchemaNode>): ControlKind
     case 'string':
       return 'text';
     case 'array': {
-      const item = deref(node.items ?? {}, defs);
+      const item = deref(node.items ?? {}, root);
       const itemType = Array.isArray(item.type) ? item.type[0] : item.type;
       if (itemType === 'string') { return 'text-list'; }
       if (item.properties) { return 'collection'; }
@@ -333,23 +332,41 @@ export function distinctNames(paths: readonly (readonly string[])[]): string[] {
   }
 }
 
-// deref follows a reference into the schema's own definitions.
+// deref follows a reference to a node of the schema document itself.
 //
-// A reference chain is followed to its end, and a cycle stops rather than
-// recursing: a schema that referenced itself would otherwise take the surface
-// down instead of drawing what it could.
-function deref(node: SchemaNode, defs: Record<string, SchemaNode>): SchemaNode {
+// A reference is a local JSON pointer: `#/$defs/Name` into the shared
+// definitions, or any other path from the document's root, such as the entry
+// shape another property already declares. A reference chain is followed to its
+// end, and a cycle or a pointer that reaches nothing stops rather than
+// recursing or throwing: a schema that referenced itself would otherwise take
+// the surface down instead of drawing what it could.
+function deref(node: SchemaNode, root: SchemaNode): SchemaNode {
   let current = node;
   const seen = new Set<string>();
   while (current && typeof current.$ref === 'string') {
-    const key = current.$ref.replace(/^#\/\$defs\//, '');
-    if (seen.has(key)) { return current; }
-    seen.add(key);
-    const next = defs[key];
+    const ref = current.$ref;
+    if (seen.has(ref)) { return current; }
+    seen.add(ref);
+    const next = pointerTarget(root, ref);
     if (!next) { return current; }
     current = next;
   }
   return current ?? {};
+}
+
+// pointerTarget returns the node a local `#/…` reference points at, or nothing
+// for a reference that is not local or leads nowhere.
+function pointerTarget(root: SchemaNode, ref: string): SchemaNode | undefined {
+  if (!ref.startsWith('#/')) { return undefined; }
+  let at: unknown = root;
+  for (const raw of ref.slice(2).split('/')) {
+    const segment = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (typeof at !== 'object' || at === null || !Object.prototype.hasOwnProperty.call(at, segment)) {
+      return undefined;
+    }
+    at = (at as Record<string, unknown>)[segment];
+  }
+  return asNode(at) ?? undefined;
 }
 
 // asNode reads a schema document off the wire, or reports that it is not one.
