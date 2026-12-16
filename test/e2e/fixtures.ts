@@ -299,7 +299,9 @@ export interface WorkspaceAbove {
 
 // placeWorkspaceAbove generates the layout from the documentation example in the
 // sibling checkout, which it reads and never writes. The example's own build
-// output, lockfiles and caches are left behind, as a fresh checkout has none.
+// output, lockfiles and caches are left behind, as a fresh checkout has none,
+// and so is its own configuration: the example builds on its own as a workspace
+// of its own, and the layout's folder is one that takes the root's instead.
 export function placeWorkspaceAbove(docsCheckoutParent: string, dest: string, catalog: string): WorkspaceAbove {
   const source = path.join(docsCheckoutParent, DOCS_EXAMPLE);
   if (!fs.existsSync(source)) {
@@ -307,7 +309,7 @@ export function placeWorkspaceAbove(docsCheckoutParent: string, dest: string, ca
   }
   const root = dest;
   const folder = path.join(root, DOCS_EXAMPLE);
-  const skip = (rel: string): boolean => /^(dist|\.aggrega|\.trace)(\/|$)/.test(rel) || /\.lock$/.test(rel);
+  const skip = (rel: string): boolean => /^(dist|\.aggrega|\.trace)(\/|$)/.test(rel) || /\.lock$/.test(rel) || rel === FIXTURE_CONFIG;
   const files = copyTree(source, folder, skip);
   fs.writeFileSync(path.join(root, FIXTURE_CONFIG), `workspace:\n  catalog_dirs:\n    - ${catalog}\n`);
   const own = fs.existsSync(path.join(folder, FIXTURE_CONFIG));
