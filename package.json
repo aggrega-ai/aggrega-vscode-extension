@@ -2,7 +2,7 @@
   "name": "aggrega",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.10.8",
+  "version": "0.10.9",
   "publisher": "aggrega-ai",
   "license": "Apache-2.0",
   "repository": {
