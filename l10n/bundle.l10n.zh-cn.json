@@ -344,7 +344,7 @@
   "cache-miss retry failed: {0}": "缓存未命中重试失败：{0}",
   "Welcome to Aggrega": "欢迎使用 Aggrega",
   "Welcome to Aggrega!": "欢迎使用 Aggrega！",
-  "Aggrega is an open-source compiler for AI-era architecture. Describe the components of an application and how they connect; Aggrega turns them, deterministically, into the deployment files that run it.": "Aggrega 是一个面向 AI 时代架构的开源编译器。描述一个应用程序的各个组件及其连接方式；Aggrega 会将它们确定性地转换为运行该应用程序的部署文件。",
+  "Aggrega is an open-source compiler for infrastructure as code in the AI era. You can describe your applications and systems using a catalog of configurable components. The compiler will check and validate the description, pointing at each error it finds. The build is reproducible and compatible with GitOps concepts. The compiler produces files in the languages you already know, which can be deployed with CI and deployment tools you are used to. The language and the catalog support advanced concepts like the relationship between components, policies, for example an agentic AI system with flows of information and guardrails.": "Aggrega 是一个面向 AI 时代的开源基础设施即代码编译器。你可以使用一个由可配置组件组成的目录来描述你的应用和系统。编译器会检查并验证该描述，并指出它发现的每一个错误。构建是可复现的，并与 GitOps 理念兼容。编译器以你已经熟悉的语言生成文件，这些文件可以用你惯用的 CI 和部署工具进行部署。该语言和目录支持高级概念，例如组件之间的关系和策略，比如一个带有信息流和护栏的智能体 AI 系统。",
   "None selected.": "未选择。",
   "None available.": "无可用项。",
   "Not read yet.": "尚未读取。",

@@ -344,7 +344,7 @@
   "cache-miss retry failed: {0}": "キャッシュミス後の再試行に失敗しました: {0}",
   "Welcome to Aggrega": "Aggrega へようこそ",
   "Welcome to Aggrega!": "Aggrega へようこそ！",
-  "Aggrega is an open-source compiler for AI-era architecture. Describe the components of an application and how they connect; Aggrega turns them, deterministically, into the deployment files that run it.": "Aggrega は、AI 時代のアーキテクチャのためのオープンソースのコンパイラです。アプリケーションのコンポーネントとその接続方法を記述すると、Aggrega がそれらを決定論的に、アプリケーションを実行するデプロイファイルへと変換します。",
+  "Aggrega is an open-source compiler for infrastructure as code in the AI era. You can describe your applications and systems using a catalog of configurable components. The compiler will check and validate the description, pointing at each error it finds. The build is reproducible and compatible with GitOps concepts. The compiler produces files in the languages you already know, which can be deployed with CI and deployment tools you are used to. The language and the catalog support advanced concepts like the relationship between components, policies, for example an agentic AI system with flows of information and guardrails.": "Aggrega は、AI 時代の Infrastructure as Code のためのオープンソースのコンパイラです。設定可能なコンポーネントのカタログを使って、アプリケーションやシステムを記述できます。コンパイラはその記述をチェックして検証し、見つけたエラーをそれぞれ指摘します。ビルドは再現可能で、GitOps の考え方と互換性があります。コンパイラは使い慣れた言語でファイルを生成し、それらは普段使っている CI ツールやデプロイツールでデプロイできます。言語とカタログは、コンポーネント間の関係やポリシーといった高度な概念をサポートしており、たとえば情報の流れとガードレールを備えたエージェント型 AI システムも記述できます。",
   "None selected.": "選択されていません。",
   "None available.": "利用できるものはありません。",
   "Not read yet.": "まだ読み込まれていません。",

@@ -130,7 +130,7 @@ export function isWelcomePageTab(viewType: string): boolean {
 // character, rather than a second translation of the English.
 export const WELCOME_GREETING = l10n.t('Welcome to Aggrega!');
 export const WELCOME_DESCRIPTION =
-  l10n.t('Aggrega is an open-source compiler for AI-era architecture. Describe the components of an application and how they connect; Aggrega turns them, deterministically, into the deployment files that run it.');
+  l10n.t('Aggrega is an open-source compiler for infrastructure as code in the AI era. You can describe your applications and systems using a catalog of configurable components. The compiler will check and validate the description, pointing at each error it finds. The build is reproducible and compatible with GitOps concepts. The compiler produces files in the languages you already know, which can be deployed with CI and deployment tools you are used to. The language and the catalog support advanced concepts like the relationship between components, policies, for example an agentic AI system with flows of information and guardrails.');
 
 // StepId names one condition the extension needs before it can do the work it
 // is for.
