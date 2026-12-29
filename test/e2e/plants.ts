@@ -692,8 +692,8 @@ export const PLANTS: readonly Plant[] = [
   {
     name: 'preview-carries-auto-pull', scenario: 'workspace-above', checks: ['preview.never-carries-auto-pull'], moves: 'red', target: 'extension',
     file: 'out/src/build-dials.js',
-    find: 'function buildPreviewParams(release) {\n    return { release };',
-    replace: 'function buildPreviewParams(release) {\n    return { release, [exports.AUTO_PULL_DIAL]: true };',
+    find: 'function buildPreviewParams(release, outputParent) {\n    const params = { release };',
+    replace: 'function buildPreviewParams(release, outputParent) {\n    const params = { release, [exports.AUTO_PULL_DIAL]: true };',
     says: 'the preview is sent with Auto pull on',
   },
   {
@@ -906,7 +906,7 @@ export const PLANTS: readonly Plant[] = [
   {
     name: 'lint-finding-line-in-brackets', scenario: 'releases-with-own-catalogs', checks: ['lint.writes-each-finding-as-the-command-line-prints-it'], moves: 'red', target: 'extension',
     file: 'out/src/lint-run.js',
-    find: '    return `${commandLineSeverity(d.severity)}:${named} ${d.message}`;',
+    find: '    return `${commandLineSeverity(d.severity)}:${named} ${d.message}${originClause(d)}`;',
     replace: '    return d.code ? `[${d.severity}] ${d.code}: ${d.message}` : `[${d.severity}] ${d.message}`;',
     says: 'each finding line on the channel opens with the language server\'s tier word in brackets and carries no short code, so it is not the row the command line prints for the finding',
   },
@@ -1291,7 +1291,7 @@ export const PLANTS: readonly Plant[] = [
   },
   {
     name: 'legend-at-the-upper-right', scenario: 'storefront-graph-drawing', checks: ['legend.lower-left-names-the-groupings-and-the-type-bar-and-bounds-the-colours'], moves: 'red', target: 'extension',
-    file: GRAPH_STYLE, find: '  left: 8px;\n  bottom: 8px;', replace: '  right: 8px;\n  top: 8px;',
+    file: GRAPH_STYLE, find: '  inset-inline-start: 8px;\n  bottom: 8px;', replace: '  inset-inline-end: 8px;\n  top: 8px;',
     says: 'the legend is drawn at the upper right of the panel',
   },
   {
@@ -1964,7 +1964,7 @@ export const PLANTS: readonly Plant[] = [
   },
   {
     name: 'release-named-by-its-file-alone', scenario: 'release-beneath-a-workspace-root', checks: ['beneath-a-workspace.every-offered-release-is-accepted'], moves: 'red', target: 'extension',
-    file: 'out/src/release-selection.js', find: '            const release = (0, workspace_1.releaseParamFor)(root, absolute);', replace: '            const release = path.basename(absolute);',
+    file: 'out/src/release-selection.js', find: '            const release = (0, workspace_1.releaseParamFor)(root, listed);', replace: '            const release = path.basename(listed);',
     says: 'each Release offered is sent by its file name alone rather than by its path relative to the root',
   },
   {
@@ -2494,7 +2494,7 @@ export const PLANTS: readonly Plant[] = [
   // ---- the gateway folder: the menus a Commands panel button opens ----
   {
     name: 'menus-at-the-left-margin', scenario: 'gateway-docked-menus', checks: ['commands-panel.menu-hangs-from-its-buttons-left-edge-where-there-is-room'], moves: 'red', target: 'extension',
-    file: PANEL_SCRIPT, find: '    const from = holdsDials(menu) ? at.right - width : at.left;', replace: '    const from = 0;',
+    file: PANEL_SCRIPT, find: '    const from = (holdsDials(menu) !== rtl) ? at.right - width : at.left;', replace: '    const from = 0;',
     says: 'every menu is placed at the panel\'s left margin whatever its button',
   },
   {
@@ -2556,7 +2556,7 @@ export const PLANTS: readonly Plant[] = [
   // ---- the gateway folder: the configuration table as narrow as a docked panel ----
   {
     name: 'setting-column-scrolls-away', scenario: 'gateway-docked-configuration', checks: ['config-panel.setting-column-stays-at-the-left-edge-scrolling-fully-right'], moves: 'red', target: 'extension',
-    file: 'media/config.css', find: '  position: sticky;\n  left: 0;', replace: '  position: relative;\n  left: 0;',
+    file: 'media/config.css', find: '  position: sticky;\n  inset-inline-start: 0;', replace: '  position: relative;\n  inset-inline-start: 0;',
     says: 'the Setting column scrolls away with the rest of its row',
   },
   {
