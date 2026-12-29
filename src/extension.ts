@@ -62,7 +62,7 @@ import {
 } from './diagnostics';
 import { DiskChangeHandler, ON_DISK_PATTERN, createDiskChangeHandler, subscribeToWatcher } from './disk-change';
 import { clearClosedDocument } from './document-close';
-import { createDocumentValidations } from './document-validations';
+import { createDocumentValidations, askAfterValidations } from './document-validations';
 import * as l10n from './l10n';
 import { DIAGNOSTIC_SOURCE_FALLBACK } from './diagnostics-shape';
 import {
@@ -2140,7 +2140,11 @@ function registerLanguageFeatures(context: vscode.ExtensionContext): void {
         selectedRelease(),
         ctx.triggerCharacter,
       );
-      const result = await tryRequest<CompletionResponse>('aggrega/completion', params, doc);
+      // The range an item replaces is counted in the text the server holds.
+      const result = await askAfterValidations(
+        () => documentValidations.answered(),
+        () => tryRequest<CompletionResponse>('aggrega/completion', params, doc),
+      );
       return completionResponseToOffers(result, doc.getText(), daemon.getServerEncoding()).map(offer => {
         const c = new vscode.CompletionItem(offer.label);
         if (offer.filterText !== undefined) { c.filterText = offer.filterText; }

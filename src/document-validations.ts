@@ -99,3 +99,11 @@ export async function readAfterValidations(answered: () => Promise<void>, read: 
   await answered();
   read();
 }
+
+// askAfterValidations asks the language server something whose answer is
+// counted in the text it holds, a completion's range, once it holds every open
+// buffer as it stood at the question.
+export async function askAfterValidations<T>(answered: () => Promise<void>, ask: () => Promise<T>): Promise<T> {
+  await answered();
+  return ask();
+}

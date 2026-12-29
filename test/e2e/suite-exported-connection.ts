@@ -52,8 +52,12 @@ export async function exportedConnectionChecks(ctx: SuiteContext): Promise<void>
     await run(ctx, 'cursorMove', [{ to: 'down', by: 'line', value: line.index }]);
     await run(ctx, 'cursorEnd');
     for (const _ of 'api') { await ctx.d.press('Backspace'); }
-    await run(ctx, 'editor.action.triggerSuggest');
+    // The server is sent `target: dify.` once the pause in typing ends; what is
+    // typed next is asked about at once, inside that pause.
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    await ctx.d.press('Escape');
     await ctx.d.type('ap');
+    await run(ctx, 'editor.action.triggerSuggest');
     const offered = (): Promise<string[]> => ctx.d.workbench<string[]>(`[...document.querySelectorAll('.suggest-widget.visible .monaco-list-row')].map((r) => r.getAttribute('aria-label') || '')`);
     const rows = await until(`the list narrowed to ${TARGET}`, 30000, offered, (list) => list.length === 1 && list[0].includes(TARGET)).catch(offered);
     await ctx.d.press('Enter');

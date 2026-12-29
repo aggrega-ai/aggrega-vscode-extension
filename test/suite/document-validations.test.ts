@@ -6,6 +6,7 @@ import {
   DocumentValidations,
   createDocumentValidations,
   readAfterValidations,
+  askAfterValidations,
 } from '../../src/document-validations';
 
 // When each open document's text is sent to the language server, and when a
@@ -317,5 +318,23 @@ describe('document validations', () => {
     h.timer.advance(3000);
     await h.answer('a.yaml');
     assert.deepStrictEqual(h.trace.filter((t) => t.includes(' read ')), []);
+  });
+});
+
+// A completion's range is counted in the text the server holds, so it is asked
+// only once the server holds the buffer's.
+describe('askAfterValidations', () => {
+  it('asks once the validation still waiting out its pause has been answered', async () => {
+    const h = harness();
+    const doc = { name: 'a.yaml', text: 'target: d' };
+    h.validations.changed(doc);
+    const asked = askAfterValidations(() => h.validations.answered(), async () => {
+      h.trace.push(`asked, the server holding ${h.held.get('a.yaml') ?? 'nothing'}`);
+      return 'offers';
+    });
+    await drained();
+    await h.answer('a.yaml');
+    assert.strictEqual(await asked, 'offers');
+    assert.strictEqual(h.trace[h.trace.length - 1], 'asked, the server holding target: d');
   });
 });
