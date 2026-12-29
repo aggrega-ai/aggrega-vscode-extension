@@ -163,6 +163,25 @@ describe('completionResponseToOffers', () => {
     assert.deepStrictEqual(completionResponseToOffers({ items: [] }), []);
   });
 
+  // The compiler counts the range in the session's encoding and the editor in
+  // UTF-16: an é is two bytes and one unit.
+  it('carries the change an item makes, in the editor\'s columns, with what it is matched against', () => {
+    assert.deepStrictEqual(
+      completionResponseToOffers({
+        items: [{
+          label: 'dify.api',
+          filterText: '"dify.api"',
+          textEdit: { range: { start: { line: 0, character: 4 }, end: { line: 0, character: 6 } }, newText: '"dify.api"' },
+        }],
+      }, 'é: ""', 'utf-8'),
+      [{
+        label: 'dify.api',
+        filterText: '"dify.api"',
+        replace: { range: { start: { line: 0, character: 3 }, end: { line: 0, character: 5 } }, newText: '"dify.api"' },
+      }],
+    );
+  });
+
   it('offers each item with its label, sortText and detail, in the order they arrive', () => {
     assert.deepStrictEqual(
       completionResponseToOffers({

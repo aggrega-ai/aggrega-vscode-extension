@@ -205,9 +205,12 @@ const COMPLETION_TRIGGERED_BY_CHARACTER = 2;
 
 // CompletionOffer is one entry of the completion list, in the members of the
 // compiler's item that the list shows: the text written, the value it is
-// ordered by where that differs from the text, and the short qualifier shown
-// beside it.
-export type CompletionOffer = Pick<DaemonCompletionItem, 'label' | 'sortText' | 'detail'>;
+// ordered by where that differs from the text, the short qualifier shown beside
+// it, and, for an item that replaces a whole value, the text it replaces and
+// what that text is matched against.
+export type CompletionOffer = Pick<DaemonCompletionItem, 'label' | 'sortText' | 'detail' | 'filterText'> & {
+  replace?: { range: LspRange; newText: string };
+};
 
 // completionResponseToOffers reads an aggrega/completion answer into the
 // entries the completion list offers, one per item and in the order the items
@@ -218,11 +221,19 @@ export type CompletionOffer = Pick<DaemonCompletionItem, 'label' | 'sortText' | 
 // A sortText or detail that is empty is not carried, so an entry is ordered by
 // its label and shows no qualifier. An item's kind and documentation are not
 // carried either: nothing the list shows is drawn from them.
-export function completionResponseToOffers(answer: CompletionResponse | null): CompletionOffer[] {
-  return (answer?.items ?? []).map(({ label, sortText, detail }) => {
+export function completionResponseToOffers(
+  answer: CompletionResponse | null,
+  documentContent = '',
+  serverEncoding: ServerEncoding = 'utf-16',
+): CompletionOffer[] {
+  return (answer?.items ?? []).map(({ label, sortText, detail, filterText, textEdit }) => {
     const offer: CompletionOffer = { label };
     if (sortText) { offer.sortText = sortText; }
     if (detail) { offer.detail = detail; }
+    if (filterText) { offer.filterText = filterText; }
+    if (textEdit) {
+      offer.replace = { range: convertRange(textEdit.range, documentContent, serverEncoding), newText: textEdit.newText };
+    }
     return offer;
   });
 }

@@ -2141,8 +2141,14 @@ function registerLanguageFeatures(context: vscode.ExtensionContext): void {
         ctx.triggerCharacter,
       );
       const result = await tryRequest<CompletionResponse>('aggrega/completion', params, doc);
-      return completionResponseToOffers(result).map(offer => {
+      return completionResponseToOffers(result, doc.getText(), daemon.getServerEncoding()).map(offer => {
         const c = new vscode.CompletionItem(offer.label);
+        if (offer.filterText !== undefined) { c.filterText = offer.filterText; }
+        if (offer.replace !== undefined) {
+          const { start, end } = offer.replace.range;
+          c.range = new vscode.Range(start.line, start.character, end.line, end.character);
+          c.insertText = offer.replace.newText;
+        }
         if (offer.sortText !== undefined) { c.sortText = offer.sortText; }
         if (offer.detail !== undefined) { c.detail = offer.detail; }
         return c;

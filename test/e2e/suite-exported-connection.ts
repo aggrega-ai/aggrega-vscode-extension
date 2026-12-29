@@ -14,6 +14,7 @@ import { evaluateWithin, until } from './workbench';
 
 export const EXPORTED_CONNECTION_CHECKS = [
   'exported.completion-offers-the-exported-component',
+  'exported.accepting-the-offer-writes-the-target-once',
   'exported.graph-names-the-exported-component-on-the-connection',
 ] as const;
 
@@ -39,6 +40,28 @@ export async function exportedConnectionChecks(ctx: SuiteContext): Promise<void>
     const wanted = `${TARGET}|The API an application calls.`;
     const items = await until('the exported component offered', 30000, read, (list) => list.includes(wanted)).catch(read);
     return { passed: items.includes(wanted), seen: `offered ${JSON.stringify(items.slice(0, 8))}` };
+  });
+  await c.run('exported.accepting-the-offer-writes-the-target-once', {
+    expected: `accepting ${TARGET} where the target reads dify. leaves the line reading target: ${TARGET}`,
+    plant: 'in the scratch copy, out/src/extension.js made to leave the range off the offered items',
+  }, async () => {
+    await open(ctx, aggregate);
+    const line = await lineOf(ctx, aggregate, `target: ${TARGET}`);
+    await run(ctx, 'workbench.action.focusActiveEditorGroup');
+    await run(ctx, 'cursorTop');
+    await run(ctx, 'cursorMove', [{ to: 'down', by: 'line', value: line.index }]);
+    await run(ctx, 'cursorEnd');
+    for (const _ of 'api') { await ctx.d.press('Backspace'); }
+    await run(ctx, 'editor.action.triggerSuggest');
+    await ctx.d.type('ap');
+    const offered = (): Promise<string[]> => ctx.d.workbench<string[]>(`[...document.querySelectorAll('.suggest-widget.visible .monaco-list-row')].map((r) => r.getAttribute('aria-label') || '')`);
+    const rows = await until(`the list narrowed to ${TARGET}`, 30000, offered, (list) => list.length === 1 && list[0].includes(TARGET)).catch(offered);
+    await ctx.d.press('Enter');
+    const wanted = line.text;
+    const read = async (): Promise<string> => (await ctx.probe.request<{ text: string }>('editor.active')).text.split('\n')[line.index];
+    const written = await until('the offer accepted', 10000, read, (text) => text === wanted).catch(read);
+    await run(ctx, 'workbench.action.files.revert');
+    return { passed: written === wanted, seen: `listed ${JSON.stringify(rows.slice(0, 4))}; the line reads "${written}"` };
   });
   await c.run('exported.graph-names-the-exported-component-on-the-connection', {
     expected: `the graph draws the connection from app to ${TARGET}, and the panel opened on that connection is titled app → ${TARGET}`,
