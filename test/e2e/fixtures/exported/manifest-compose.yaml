@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Cognitio s.r.l.
+
+apiVersion: aggrega.ai/v1beta1
+kind: Manifest
+metadata:
+  name: exported-compose
+  version: 1.0.0
+spec:
+  mappings:
+    components:
+      type:
+        local/exported/suite:1.0.0: compose/suite:1.0.0
+        local/exported/reader:1.0.0: compose/reader:1.0.0

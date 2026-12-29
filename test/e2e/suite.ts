@@ -51,6 +51,7 @@ import { AnsweredPass, OFFLINE_RELEASES, OWN_CATALOGS_CHECKS, ownCatalogsChecks,
 import { PROBES_CHECKS, probesChecks } from './suite-probes';
 import { GRAPH_RELEASE, SELECTED_RELEASE_CHECKS, selectedReleaseChecks } from './suite-selected-release';
 import { READINESS_CHECKS, readinessChecks } from './suite-readiness';
+import { EXPORTED_CONNECTION_CHECKS, exportedConnectionChecks } from './suite-exported-connection';
 import { registryChecks, REGISTRY_CHECKS } from './suite-registry';
 import { storefrontChecks, STOREFRONT_CHECKS } from './suite-storefront';
 import { TOP_LEVEL_ATTACH_CHECKS, topLevelAttachChecks } from './suite-top-level-attach';
@@ -91,6 +92,7 @@ export const SCENARIO_CHECKS: Readonly<Record<string, readonly string[]>> = {
   'storefront-graph-panel': GRAPH_PANEL_CHECKS,
   'probes-nothing-may-attach': PROBES_CHECKS,
   'gateway-top-level-attach': TOP_LEVEL_ATTACH_CHECKS,
+  'exported-connection': EXPORTED_CONNECTION_CHECKS,
   'storefront-graph-drawing': GRAPH_DRAWING_CHECKS,
   'storefront-graph-idle': GRAPH_IDLE_CHECKS,
   'fleet-graph-first-fit': FLEET_CHECKS,
@@ -361,6 +363,19 @@ export function plans(inputs: Inputs): ScenarioPlan[] {
         return { folder, fixtures, extra: { reference, snapshot: readTree(folder) } };
       },
       body: (ctx, p) => topLevelAttachChecks(ctx, p.extra?.reference as string, p.extra?.snapshot as Tree),
+    },
+    {
+      name: 'exported-connection',
+      checks: EXPORTED_CONNECTION_CHECKS,
+      prepare: async (root, home, log) => {
+        const folder = path.join(root.dir, 'workspace', 'exported');
+        const fixtures = [
+          placeFolder(inputs.extension.dir, 'exported', folder, null),
+          await writeLockfile(bin, folder, 'release-compose.yaml', home, log),
+        ];
+        return { folder, fixtures };
+      },
+      body: (ctx) => exportedConnectionChecks(ctx),
     },
     {
       name: 'storefront-graph-drawing',

@@ -471,6 +471,7 @@
           key: attachments.connectionKey(source, e._socket, e._alias),
           source: source,
           target: e.targets[0],
+          exported: e._exported,
           socket: e._socket,
           alias: e._alias,
         },
@@ -683,7 +684,7 @@
   // Below them it draws the section listing what may fill the connection's
   // slots, in its waiting state, as a node's panel draws what may attach to it.
   function drawConnectionPanel(connection, row) {
-    panelTitleEl.textContent = `${connection.source} → ${connection.target}`;
+    panelTitleEl.textContent = `${connection.source} → ${model.targetName(connection.target, connection.exported)}`;
     clear(panelBodyEl);
     const facts = el('dl', 'facts');
     addFact(facts, 'socket', connection.socket);

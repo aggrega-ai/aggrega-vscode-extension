@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Cognitio s.r.l.
+
+workspace:
+  # This folder's own catalog and nothing else.
+  catalog_dirs:
+    - ./catalog

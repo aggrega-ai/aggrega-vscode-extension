@@ -426,6 +426,7 @@
       _origin: e.origin_release ? 'release' : (e.origin_feature ? 'feature' : 'aggregate'),
       _socket: e.socket || '',
       _alias: e.alias || '',
+      _exported: e.exported_component || '',
     }));
 
     // The graph itself is laid out with its boundaries the way a container is
@@ -665,8 +666,14 @@
     return name || contact;
   }
 
+  // targetName is how a connection's target is written: the component, followed
+  // by the name of the one it exports where the connection reaches only that.
+  function targetName(target, exported) {
+    return exported ? `${target}.${exported}` : target;
+  }
+
   function edgeTooltip(e) {
-    const parts = [`${e.sources[0]} → ${e.targets[0]}`, `origin: ${e._origin}`];
+    const parts = [`${e.sources[0]} → ${targetName(e.targets[0], e._exported)}`, `origin: ${e._origin}`];
     if (e._socket) { parts.push(`socket: ${e._socket}`); }
     if (e._alias) { parts.push(`alias: ${e._alias}`); }
     return parts.join('\n');
@@ -681,6 +688,7 @@
     legendRows,
     nodeTooltip,
     edgeTooltip,
+    targetName,
     waveRanks,
     nodeWave,
     containerLabel,

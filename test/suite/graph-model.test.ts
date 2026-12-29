@@ -430,6 +430,16 @@ describe('topology graph model — edge hover', () => {
     ]);
   });
 
+  it('names the exported component a connection reaches', () => {
+    const { root } = model.toElkGraph(irGraph(
+      { app: node({}), dify: node({}) },
+      [{ source: 'app', target: 'dify', socket: 'apis', alias: 'main', exported_component: 'api' }],
+    ));
+    assert.strictEqual(model.edgeTooltip(root.edges[0]).split('\n')[0], 'app → dify.api');
+    // The edge still ends on the component's own box.
+    assert.deepStrictEqual(root.edges[0].targets, ['dify']);
+  });
+
   it('attributes an edge with no stated origin to the Aggregate', () => {
     const { root } = model.toElkGraph(irGraph(
       { app: node({}), db: node({}) },

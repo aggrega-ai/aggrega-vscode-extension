@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Cognitio s.r.l.
+
+apiVersion: aggrega.ai/v1beta1
+kind: Aggregate
+metadata:
+  name: exported
+  version: 1.0.0
+  description: >
+    A client of one of the components a suite exports, compiled to a Docker
+    Compose stack.
+spec:
+  components:
+    dify:
+      type: local/exported/suite
+    app:
+      type: local/exported/reader
+      uses:
+        apis:
+          main:
+            target: dify.api
