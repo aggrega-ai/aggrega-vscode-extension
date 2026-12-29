@@ -41,8 +41,6 @@ export interface KeyedDebounce<T> {
   // flush makes at once every call still waiting out its window, each with the
   // subject its latest call named, and leaves none waiting.
   flush(): void;
-  // waiting answers whether a call for the subject is waiting out its window.
-  waiting(subject: T): boolean;
 }
 
 // debounceEach is debounce kept per subject: key names the subject a call is
@@ -77,6 +75,5 @@ export function debounceEach<T>(
         fire(k);
       }
     },
-    waiting: (subject: T): boolean => waiting.has(key(subject)),
   };
 }

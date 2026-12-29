@@ -507,7 +507,7 @@ const refreshGraphView = debounce(
 const documentValidations = createDocumentValidations<vscode.TextDocument>({
   key: (doc) => doc.uri.toString(),
   validate: validateDocument,
-  textAlone: sendTextOf,
+  sendText: sendTextOf,
   version: (doc) => doc.version,
   timer: {
     setTimeout: (handler, ms) => setTimeout(handler, ms),
@@ -2043,16 +2043,14 @@ function validateDocument(doc: vscode.TextDocument): Promise<void> {
   );
 }
 
-// sendTextOf composes, from a document's text as it stands at the call, the
-// validation that names no Release, and returns what sends it. It is sent for the
-// text it leaves with the server: what it finds in the document alone is not
-// published, since the validation that follows it answers for the document in the
-// selected Release's terms.
-function sendTextOf(doc: vscode.TextDocument): () => Promise<void> {
-  const params = buildValidateParams(doc.uri.fsPath, doc.getText(), null);
-  return () => (daemon?.getState() === DaemonState.Running
-    ? daemon.request<ValidateResponse>('aggrega/validate', params).then(() => undefined)
-    : Promise.resolve());
+// sendTextOf sends the validation that names no Release, with a document's text as
+// it stands at the call. It is sent for the text it leaves with the server: what
+// it finds in the document alone is not published, since the validation that
+// follows it answers for the document in the selected Release's terms.
+function sendTextOf(doc: vscode.TextDocument): Promise<void> {
+  if (!daemon || daemon.getState() !== DaemonState.Running) { return Promise.resolve(); }
+  return daemon.request<ValidateResponse>('aggrega/validate', buildValidateParams(doc.uri.fsPath, doc.getText(), null))
+    .then(() => undefined);
 }
 
 // registerDocumentLifecycle validates a document as it opens and once each pause

@@ -83,6 +83,9 @@ interface Harness {
   // asked, and settles with the answer or with undefined where it was not asked.
   complete(doc: Doc): Promise<string | undefined>;
   answer(name: string): Promise<void>;
+  // answerText answers the oldest request carrying that text of name, whatever
+  // was sent before it: the server works on several requests at a time.
+  answerText(name: string, text: string): Promise<void>;
   refuse(name: string): Promise<void>;
 }
 
@@ -117,10 +120,7 @@ function harness(): Harness {
   const validations = createDocumentValidations<Doc>({
     key: (doc) => doc.name,
     validate: (doc) => sent('validate', doc.name, doc.text),
-    textAlone: (doc) => {
-      const { name, text } = doc;
-      return () => sent('text', name, text);
-    },
+    sendText: (doc) => sent('text', doc.name, doc.text),
     version: versionOf,
     timer,
     pauseMs: () => PAUSE_MS,
@@ -131,8 +131,8 @@ function harness(): Harness {
   // settle answers or refuses the oldest validation of name still waiting. Where
   // none is waiting it does nothing, so the trace read afterwards shows what was
   // missing.
-  const settle = async (name: string, how: 'answer' | 'refuse'): Promise<void> => {
-    const at = unanswered.findIndex((u) => u.name === name);
+  const settle = async (name: string, how: 'answer' | 'refuse', text?: string): Promise<void> => {
+    const at = unanswered.findIndex((u) => u.name === name && (text === undefined || u.text === text));
     if (at !== -1) {
       const [u] = unanswered.splice(at, 1);
       u[how]();
@@ -151,6 +151,7 @@ function harness(): Harness {
       return 'offers';
     }),
     answer: (name) => settle(name, 'answer'),
+    answerText: (name, text) => settle(name, 'answer', text),
     refuse: (name) => settle(name, 'refuse'),
   };
 }
@@ -437,7 +438,7 @@ describe('a question counted in a document\'s text', () => {
     ]);
   });
 
-  it('is asked in the text it was put about when the reader types on while it waits', async () => {
+  it('is not asked where the reader types on while it waits, and its text is not sent', async () => {
     const h = harness();
     const a: Doc = { name: 'a.yaml', text: 'target: d' };
     h.validations.send(a);
@@ -448,16 +449,72 @@ describe('a question counted in a document\'s text', () => {
     a.text = 'target: dif';
     h.validations.changed(a);
     await h.answer('a.yaml');
-    await h.answer('a.yaml');
-    assert.strictEqual(await asked, 'offers');
+    assert.strictEqual(await asked, undefined);
     h.timer.advance(1000);
     assert.deepStrictEqual(h.trace.slice(1), [
       '100 answered a.yaml "target: d"',
-      '100 text a.yaml "target: di"',
-      '100 answered a.yaml "target: di"',
-      '100 asked, a.yaml held as "target: di"',
       '400 validate a.yaml "target: dif"',
     ]);
+  });
+
+  // The server can read a later text before a question it was sent earlier.
+  it('is answered before a later text is sent', async () => {
+    const h = harness();
+    const a: Doc = { name: 'a.yaml', text: 'target: d' };
+    h.validations.send(a);
+    await h.answer('a.yaml');
+    let offer = (_: string): void => undefined;
+    const first = h.validations.ask(a, () => new Promise<string>((resolve) => { offer = resolve; }));
+    await drained();
+    a.text = 'target: di';
+    h.validations.changed(a);
+    const second = h.complete(a);
+    await drained();
+    assert.deepStrictEqual(h.unanswered, [], 'nothing is sent while the first question is unanswered');
+    offer('offers');
+    await drained();
+    await h.answer('a.yaml');
+    assert.deepStrictEqual([await first, await second], ['offers', 'offers']);
+    assert.deepStrictEqual(h.trace.slice(2), [
+      '0 text a.yaml "target: di"',
+      '0 answered a.yaml "target: di"',
+      '0 asked, a.yaml held as "target: di"',
+    ]);
+  });
+
+  it('holds a validation back for no longer than the limit where the server never answers', async () => {
+    const h = harness();
+    const a: Doc = { name: 'a.yaml', text: 'a1' };
+    h.validations.send(a);
+    a.text = 'a2';
+    h.validations.changed(a);
+    void h.complete(a);
+    await drained();
+    h.timer.advance(PAUSE_MS + 9999);
+    assert.deepStrictEqual(h.trace.slice(1), []);
+    h.timer.advance(1);
+    assert.deepStrictEqual(h.trace.slice(1), ['10300 validate a.yaml "a2"']);
+  });
+
+  // Two texts of one document on their way at once can be recorded in either
+  // order, and the last recorded is the one a question meets.
+  it('has one text of a document on its way at a time, whatever order the server answers in', async () => {
+    const h = harness();
+    const a: Doc = { name: 'a.yaml', text: 'target: d' };
+    h.validations.send(a);
+    a.text = 'target: di';
+    h.validations.changed(a);
+    const first = h.complete(a);
+    a.text = 'target: dif';
+    h.validations.changed(a);
+    const second = h.complete(a);
+    await h.answer('a.yaml');
+    const onTheirWay = h.unanswered.map((u) => u.text);
+    await h.answerText('a.yaml', 'target: dif');
+    await h.answerText('a.yaml', 'target: di');
+    assert.deepStrictEqual([await first, await second], [undefined, 'offers']);
+    assert.deepStrictEqual(h.trace.filter((t) => t.includes('asked')), ['0 asked, a.yaml held as "target: dif"']);
+    assert.deepStrictEqual(onTheirWay, ['target: dif']);
   });
 
   it('is not asked where the server was sent a later text meanwhile', async () => {

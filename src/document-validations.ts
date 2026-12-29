@@ -50,15 +50,29 @@ import { debounceEach } from './debounce';
 // terms follows at the end of the pause as it would have.
 //
 // Two requests about one document can be worked on at the same time, so the text
-// is sent only once the validations already sent for that document are answered:
-// an earlier text recorded after it would be the one the question met. That adds
-// no wait of its own, since the server gives its answers in the order it was
-// asked. For the same reason a validation whose pause ends while the question
-// waits is held back until the question is answered, or the question would wait
-// for that one too. Other documents' validations are not waited for.
+// is sent only once nothing sent for that document is unanswered: an earlier text
+// recorded after it would be the one the question met, and an earlier question
+// would meet this text. Whatever was waited for, what is unanswered is looked at
+// again before anything is sent, since another question about the same document
+// may have sent its own text meanwhile. That adds no wait of its own, since the
+// server gives its answers in the order it was asked. For the same reason a
+// validation whose pause ends while the question waits is held back until the
+// question is answered, or the question would wait for that one too. Other
+// documents' validations are not waited for.
+//
+// A question about a text the reader has typed past is not asked, and its text is
+// not sent: its answer would be for a text the document no longer has.
+//
+// A server that answers nothing would hold a validation back for good, so one is
+// held back for HOLD_LIMIT_MS at the most and is then sent whatever is unanswered.
 //
 // Nothing here follows typing on its own. The list is read when a press asks for
 // it, and the other readers of the list keep their own timing.
+
+// HOLD_LIMIT_MS is the longest a validation is held back for a question. It is far
+// longer than a validation in a Release's terms takes, so only a server that has
+// stopped answering reaches it.
+const HOLD_LIMIT_MS = 10_000;
 
 // DocumentValidationsDeps is everything the validations reach outside themselves.
 // Each is passed in so a test drives every sequence of changes, answers and
@@ -71,10 +85,9 @@ export interface DocumentValidationsDeps<D> {
   // is sent. It settles once the language server has answered or refused it, and
   // at once where nothing is sent.
   validate(doc: D): Promise<void>;
-  // textAlone composes the request that gives the server one document's text, as
-  // it stands at the call, checked against no Release, and returns what sends it.
-  // It settles as validate does.
-  textAlone(doc: D): () => Promise<void>;
+  // sendText gives the server one document's text, as it stands when it is sent,
+  // checked against no Release. It settles as validate does.
+  sendText(doc: D): Promise<void>;
   // version tells one text of a document from every later one.
   version(doc: D): number;
   timer: Pick<TimerLike, 'setTimeout' | 'clearTimeout'>;
@@ -97,52 +110,70 @@ export interface DocumentValidations<D> {
   answered(): Promise<void>;
   // ask puts a question counted in a document's text once the server holds that
   // text as it stands at the call. It settles with the answer, or with undefined,
-  // the question never asked, where the server was sent a later text meanwhile.
+  // the question never asked, where the document took a later text meanwhile.
   ask<T>(doc: D, question: () => Promise<T>): Promise<T | undefined>;
 }
 
 // createDocumentValidations builds the validations of every open document.
 export function createDocumentValidations<D>(deps: DocumentValidationsDeps<D>): DocumentValidations<D> {
-  // unanswered holds each request sent and not yet settled, with the key of the
-  // document it carries, removed as it settles.
+  // unanswered holds each request that carries a document's text, and questions
+  // each question asked, from when it is sent until it settles, with the key of
+  // the document it is about.
   const unanswered = new Map<Promise<void>, string>();
+  const questions = new Map<Promise<void>, string>();
   // sent is the version of the text last sent for each document.
   const sent = new Map<string, number>();
   // asking counts the questions waiting or unanswered about each document, and
   // heldBack is each document whose pause ended meanwhile.
   const asking = new Map<string, number>();
-  const heldBack = new Map<string, D>();
+  const heldBack = new Map<string, { doc: D }>();
 
-  const track = (key: string, version: number, request: Promise<void>): void => {
+  const track = <T>(among: Map<Promise<void>, string>, key: string, request: Promise<T>): Promise<T> => {
     const settled = request.then(() => undefined, () => undefined);
-    sent.set(key, version);
-    unanswered.set(settled, key);
-    void settled.then(() => { unanswered.delete(settled); });
+    among.set(settled, key);
+    void settled.then(() => { among.delete(settled); });
+    return request;
   };
-  const settledFor = (key: string): Promise<unknown> =>
-    Promise.all([...unanswered].filter(([, of]) => of === key).map(([settled]) => settled));
+  const about = (among: Map<Promise<void>, string>, key: string): Array<Promise<void>> =>
+    [...among].filter(([, of]) => of === key).map(([settled]) => settled);
   const send = (doc: D): void => {
     const key = deps.key(doc);
     heldBack.delete(key);
-    track(key, deps.version(doc), deps.validate(doc));
+    sent.set(key, deps.version(doc));
+    void track(unanswered, key, deps.validate(doc));
   };
   const pauses = debounceEach((doc: D): void => {
     const key = deps.key(doc);
-    if (asking.has(key)) { heldBack.set(key, doc); } else { send(doc); }
+    if (!asking.has(key)) {
+      send(doc);
+      return;
+    }
+    const held = { doc };
+    heldBack.set(key, held);
+    deps.timer.setTimeout(() => { if (heldBack.get(key) === held) { send(doc); } }, HOLD_LIMIT_MS);
   }, deps.key, deps.pauseMs, deps.timer);
 
   // holds settles with whether the server holds that version of the text, sending
-  // it where a validation is still to come and will bring the server the latest.
-  const holds = async (doc: D, version: number, sendText: () => Promise<void>): Promise<boolean> => {
-    const key = deps.key(doc);
-    await settledFor(key);
-    if (sent.has(key) && sent.get(key) !== version && (pauses.waiting(doc) || heldBack.has(key))) {
-      track(key, version, sendText());
+  // the text where the server was last sent an earlier one. The document's own
+  // validation is then still to come, at the end of its pause or held back, so the
+  // findings in the Release's terms follow. It is false once the document has a
+  // later text.
+  const holds = async (doc: D, key: string, version: number): Promise<boolean> => {
+    while (deps.version(doc) === version) {
+      const texts = about(unanswered, key);
+      // A document nothing was sent for is asked about as it is: the server refuses
+      // one it does not hold, and the refusal has its own way back.
+      const last = sent.get(key) ?? version;
+      if (texts.length === 0 && last === version) { return true; }
+      const earlier = texts.length > 0 ? texts : about(questions, key);
+      if (earlier.length > 0) {
+        await Promise.all(earlier);
+      } else {
+        sent.set(key, version);
+        void track(unanswered, key, deps.sendText(doc));
+      }
     }
-    await settledFor(key);
-    // A document nothing was sent for is asked about as it is: the server refuses
-    // one it does not hold, and the refusal has its own way back.
-    return !sent.has(key) || sent.get(key) === version;
+    return false;
   };
 
   return {
@@ -153,14 +184,14 @@ export function createDocumentValidations<D>(deps: DocumentValidationsDeps<D>): 
     },
     answered: (): Promise<void> => {
       pauses.flush();
-      for (const doc of [...heldBack.values()]) { send(doc); }
+      for (const { doc } of [...heldBack.values()]) { send(doc); }
       return Promise.all(unanswered.keys()).then(() => undefined);
     },
     ask: async <T>(doc: D, question: () => Promise<T>): Promise<T | undefined> => {
       const key = deps.key(doc);
       asking.set(key, (asking.get(key) ?? 0) + 1);
       try {
-        return await holds(doc, deps.version(doc), deps.textAlone(doc)) ? await question() : undefined;
+        return await holds(doc, key, deps.version(doc)) ? await track(questions, key, question()) : undefined;
       } finally {
         const others = (asking.get(key) ?? 1) - 1;
         if (others > 0) {
@@ -168,7 +199,7 @@ export function createDocumentValidations<D>(deps: DocumentValidationsDeps<D>): 
         } else {
           asking.delete(key);
           const held = heldBack.get(key);
-          if (held !== undefined) { send(held); }
+          if (held !== undefined) { send(held.doc); }
         }
       }
     },
