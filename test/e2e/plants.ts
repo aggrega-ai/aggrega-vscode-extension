@@ -949,6 +949,11 @@ export const PLANTS: readonly Plant[] = [
   { name: 'definition-composed-with-no-release', scenario: SELECTED_RELEASE, checks: ['go-to-definition.opens-the-selected-releases-variant'], moves: 'red', target: 'extension', ...cursorRequestComposedWithNoRelease('lspDefinitionToResolve', 'go-to-definition') },
   { name: 'hover-composed-with-no-release', scenario: SELECTED_RELEASE, checks: ['hover.renders-the-selected-releases-variant'], moves: 'red', target: 'extension', ...cursorRequestComposedWithNoRelease('lspHoverToHover', 'the hover') },
   {
+    name: 'completion-asked-in-an-earlier-text', scenario: 'exported-connection', checks: ['exported.accepting-the-offer-writes-the-target-once'], moves: 'red', target: 'extension',
+    file: DOCUMENT_VALIDATIONS, find: 'return await holds(doc, deps.version(doc), deps.textAlone(doc)) ? await question() : undefined;', replace: 'return await question();',
+    says: 'a completion is asked at once, neither sending what was typed inside the pause nor waiting for it, so the range an accepted offer replaces is counted in the text before it',
+  },
+  {
     name: 'completion-composed-with-no-release', scenario: SELECTED_RELEASE, checks: ['completion.offers-what-the-selected-releases-catalog-declares'], moves: 'red', target: 'extension',
     file: TRANSLATOR, find: '    return (0, release_terms_1.inReleaseTerms)(params, selectedRelease);', replace: '    return (0, release_terms_1.inReleaseTerms)(params, null);',
     says: 'completion is asked with no Release whichever is selected',

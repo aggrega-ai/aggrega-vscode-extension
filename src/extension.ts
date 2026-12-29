@@ -62,7 +62,7 @@ import {
 } from './diagnostics';
 import { DiskChangeHandler, ON_DISK_PATTERN, createDiskChangeHandler, subscribeToWatcher } from './disk-change';
 import { clearClosedDocument } from './document-close';
-import { createDocumentValidations, askAfterValidations } from './document-validations';
+import { createDocumentValidations } from './document-validations';
 import * as l10n from './l10n';
 import { DIAGNOSTIC_SOURCE_FALLBACK } from './diagnostics-shape';
 import {
@@ -500,12 +500,15 @@ const refreshGraphView = debounce(
 );
 
 // documentValidations sends every proactive validation, each open document's
-// once its own pause in typing ends, and is what a press of the Catalog panel's
-// Refresh waits on before it reads the list. When each is sent, and what the
-// press waits for, is decided in document-validations.ts, which needs no editor.
+// once its own pause in typing ends, is what a press of the Catalog panel's
+// Refresh waits on before it reads the list, and is what a completion is asked
+// through. When each is sent, and what the press and the completion wait for, is
+// decided in document-validations.ts, which needs no editor.
 const documentValidations = createDocumentValidations<vscode.TextDocument>({
   key: (doc) => doc.uri.toString(),
   validate: validateDocument,
+  textAlone: sendTextOf,
+  version: (doc) => doc.version,
   timer: {
     setTimeout: (handler, ms) => setTimeout(handler, ms),
     clearTimeout: (handle) => clearTimeout(handle as NodeJS.Timeout),
@@ -2040,6 +2043,18 @@ function validateDocument(doc: vscode.TextDocument): Promise<void> {
   );
 }
 
+// sendTextOf composes, from a document's text as it stands at the call, the
+// validation that names no Release, and returns what sends it. It is sent for the
+// text it leaves with the server: what it finds in the document alone is not
+// published, since the validation that follows it answers for the document in the
+// selected Release's terms.
+function sendTextOf(doc: vscode.TextDocument): () => Promise<void> {
+  const params = buildValidateParams(doc.uri.fsPath, doc.getText(), null);
+  return () => (daemon?.getState() === DaemonState.Running
+    ? daemon.request<ValidateResponse>('aggrega/validate', params).then(() => undefined)
+    : Promise.resolve());
+}
+
 // registerDocumentLifecycle validates a document as it opens and once each pause
 // in typing in it ends. Each document waits out a pause of its own, so a change
 // to one document never cancels or replaces the validation still waiting for
@@ -2132,20 +2147,21 @@ function registerLanguageFeatures(context: vscode.ExtensionContext): void {
   context.subscriptions.push(vscode.languages.registerCompletionItemProvider(yamlSelector, {
     provideCompletionItems: async (doc, position, _token, ctx) => {
       if (!daemon) { return undefined; }
+      const text = doc.getText();
       const params = lspCompletionToCompletion(
         doc.uri.toString(),
         position,
-        doc.getText(),
+        text,
         daemon.getServerEncoding(),
         selectedRelease(),
         ctx.triggerCharacter,
       );
       // The range an item replaces is counted in the text the server holds.
-      const result = await askAfterValidations(
-        () => documentValidations.answered(),
+      const result = await documentValidations.ask(
+        doc,
         () => tryRequest<CompletionResponse>('aggrega/completion', params, doc),
       );
-      return completionResponseToOffers(result, doc.getText(), daemon.getServerEncoding()).map(offer => {
+      return completionResponseToOffers(result ?? null, text, daemon.getServerEncoding()).map(offer => {
         const c = new vscode.CompletionItem(offer.label);
         if (offer.filterText !== undefined) { c.filterText = offer.filterText; }
         if (offer.replace !== undefined) {

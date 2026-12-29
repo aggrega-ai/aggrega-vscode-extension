@@ -4,8 +4,9 @@
 import type { TimerLike } from './binary-restart';
 import { debounceEach } from './debounce';
 
-// When an open document's text is sent to the language server, and what a press
-// of the Catalog panel's Refresh waits for before it reads the list, decided
+// When an open document's text is sent to the language server, what a press of
+// the Catalog panel's Refresh waits for before it reads the list, and what a
+// question counted in a document's text waits for before it is asked, decided
 // without an editor.
 //
 // The language server learns what an unsaved buffer says from the validation the
@@ -38,6 +39,24 @@ import { debounceEach } from './debounce';
 // is never held by a request that will not be answered. The editor's client
 // settles every request still waiting when its server stops, restarts or exits.
 //
+// 🔴 A QUESTION COUNTED IN A DOCUMENT'S TEXT IS ASKED ONCE THE SERVER HOLDS THE
+// TEXT IT IS ABOUT, AND WAITS FOR NOTHING ELSE. A completion can replace a value,
+// and the range it replaces is counted in the text the server holds: counted in
+// an earlier text, accepting it leaves behind what was typed since. What the
+// server needs is the text and not a verdict on it, and a validation in a
+// Release's terms resolves that whole Release, which can take over a second where
+// the document alone takes a few milliseconds. So where the reader typed since the
+// last validation, the text is sent alone, and the validation in the Release's
+// terms follows at the end of the pause as it would have.
+//
+// Two requests about one document can be worked on at the same time, so the text
+// is sent only once the validations already sent for that document are answered:
+// an earlier text recorded after it would be the one the question met. That adds
+// no wait of its own, since the server gives its answers in the order it was
+// asked. For the same reason a validation whose pause ends while the question
+// waits is held back until the question is answered, or the question would wait
+// for that one too. Other documents' validations are not waited for.
+//
 // Nothing here follows typing on its own. The list is read when a press asks for
 // it, and the other readers of the list keep their own timing.
 
@@ -52,6 +71,12 @@ export interface DocumentValidationsDeps<D> {
   // is sent. It settles once the language server has answered or refused it, and
   // at once where nothing is sent.
   validate(doc: D): Promise<void>;
+  // textAlone composes the request that gives the server one document's text, as
+  // it stands at the call, checked against no Release, and returns what sends it.
+  // It settles as validate does.
+  textAlone(doc: D): () => Promise<void>;
+  // version tells one text of a document from every later one.
+  version(doc: D): number;
   timer: Pick<TimerLike, 'setTimeout' | 'clearTimeout'>;
   // pauseMs is how long a document must go without a change before its
   // validation is sent, read at each change.
@@ -59,7 +84,8 @@ export interface DocumentValidationsDeps<D> {
 }
 
 // DocumentValidations is what the editor's side calls with each document event,
-// and what a press of the Catalog panel's Refresh waits on.
+// what a press of the Catalog panel's Refresh waits on, and what a question
+// counted in a document's text is asked through.
 export interface DocumentValidations<D> {
   // send validates a document now: one opening, or each open document swept
   // after a server becomes answerable or the selection moves.
@@ -69,25 +95,82 @@ export interface DocumentValidations<D> {
   // answered sends at once every validation still waiting out a pause in typing,
   // and settles once every validation sent so far has been answered or refused.
   answered(): Promise<void>;
+  // ask puts a question counted in a document's text once the server holds that
+  // text as it stands at the call. It settles with the answer, or with undefined,
+  // the question never asked, where the server was sent a later text meanwhile.
+  ask<T>(doc: D, question: () => Promise<T>): Promise<T | undefined>;
 }
 
 // createDocumentValidations builds the validations of every open document.
 export function createDocumentValidations<D>(deps: DocumentValidationsDeps<D>): DocumentValidations<D> {
-  // unanswered holds each validation sent and not yet settled, removed as it
-  // settles.
-  const unanswered = new Set<Promise<void>>();
-  const send = (doc: D): void => {
-    const settled = deps.validate(doc).then(() => undefined, () => undefined);
-    unanswered.add(settled);
+  // unanswered holds each request sent and not yet settled, with the key of the
+  // document it carries, removed as it settles.
+  const unanswered = new Map<Promise<void>, string>();
+  // sent is the version of the text last sent for each document.
+  const sent = new Map<string, number>();
+  // asking counts the questions waiting or unanswered about each document, and
+  // heldBack is each document whose pause ended meanwhile.
+  const asking = new Map<string, number>();
+  const heldBack = new Map<string, D>();
+
+  const track = (key: string, version: number, request: Promise<void>): void => {
+    const settled = request.then(() => undefined, () => undefined);
+    sent.set(key, version);
+    unanswered.set(settled, key);
     void settled.then(() => { unanswered.delete(settled); });
   };
-  const pauses = debounceEach(send, deps.key, deps.pauseMs, deps.timer);
+  const settledFor = (key: string): Promise<unknown> =>
+    Promise.all([...unanswered].filter(([, of]) => of === key).map(([settled]) => settled));
+  const send = (doc: D): void => {
+    const key = deps.key(doc);
+    heldBack.delete(key);
+    track(key, deps.version(doc), deps.validate(doc));
+  };
+  const pauses = debounceEach((doc: D): void => {
+    const key = deps.key(doc);
+    if (asking.has(key)) { heldBack.set(key, doc); } else { send(doc); }
+  }, deps.key, deps.pauseMs, deps.timer);
+
+  // holds settles with whether the server holds that version of the text, sending
+  // it where a validation is still to come and will bring the server the latest.
+  const holds = async (doc: D, version: number, sendText: () => Promise<void>): Promise<boolean> => {
+    const key = deps.key(doc);
+    await settledFor(key);
+    if (sent.has(key) && sent.get(key) !== version && (pauses.waiting(doc) || heldBack.has(key))) {
+      track(key, version, sendText());
+    }
+    await settledFor(key);
+    // A document nothing was sent for is asked about as it is: the server refuses
+    // one it does not hold, and the refusal has its own way back.
+    return !sent.has(key) || sent.get(key) === version;
+  };
+
   return {
     send,
-    changed: (doc: D): void => { pauses.call(doc); },
+    changed: (doc: D): void => {
+      heldBack.delete(deps.key(doc));
+      pauses.call(doc);
+    },
     answered: (): Promise<void> => {
       pauses.flush();
-      return Promise.all([...unanswered]).then(() => undefined);
+      for (const doc of [...heldBack.values()]) { send(doc); }
+      return Promise.all(unanswered.keys()).then(() => undefined);
+    },
+    ask: async <T>(doc: D, question: () => Promise<T>): Promise<T | undefined> => {
+      const key = deps.key(doc);
+      asking.set(key, (asking.get(key) ?? 0) + 1);
+      try {
+        return await holds(doc, deps.version(doc), deps.textAlone(doc)) ? await question() : undefined;
+      } finally {
+        const others = (asking.get(key) ?? 1) - 1;
+        if (others > 0) {
+          asking.set(key, others);
+        } else {
+          asking.delete(key);
+          const held = heldBack.get(key);
+          if (held !== undefined) { send(held); }
+        }
+      }
     },
   };
 }
@@ -98,12 +181,4 @@ export function createDocumentValidations<D>(deps: DocumentValidationsDeps<D>): 
 export async function readAfterValidations(answered: () => Promise<void>, read: () => void): Promise<void> {
   await answered();
   read();
-}
-
-// askAfterValidations asks the language server something whose answer is
-// counted in the text it holds, a completion's range, once it holds every open
-// buffer as it stood at the question.
-export async function askAfterValidations<T>(answered: () => Promise<void>, ask: () => Promise<T>): Promise<T> {
-  await answered();
-  return ask();
 }

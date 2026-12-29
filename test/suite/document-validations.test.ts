@@ -6,11 +6,11 @@ import {
   DocumentValidations,
   createDocumentValidations,
   readAfterValidations,
-  askAfterValidations,
 } from '../../src/document-validations';
 
-// When each open document's text is sent to the language server, and when a
-// press of the Catalog panel's Refresh reads the list, driven with no editor and
+// When each open document's text is sent to the language server, when a press of
+// the Catalog panel's Refresh reads the list, and when a question counted in a
+// document's text is asked, driven with no editor and
 // no server: documents held as a name and the text the editor holds, a language
 // server that answers each validation only when the test says so and holds the
 // text of the last one it answered for each document — as the server's index
@@ -79,6 +79,9 @@ interface Harness {
   // the list, in order, each with the time on the clock.
   trace: string[];
   press(): Promise<void>;
+  // complete asks something about doc, recording what the server held as it was
+  // asked, and settles with the answer or with undefined where it was not asked.
+  complete(doc: Doc): Promise<string | undefined>;
   answer(name: string): Promise<void>;
   refuse(name: string): Promise<void>;
 }
@@ -88,22 +91,37 @@ function harness(): Harness {
   const unanswered: Unanswered[] = [];
   const held = new Map<string, string>();
   const trace: string[] = [];
+  // Each text a document takes is a version of its own.
+  const versions = new Map<string, { text: string; version: number }>();
+  const versionOf = (doc: Doc): number => {
+    const known = versions.get(doc.name);
+    if (known?.text === doc.text) { return known.version; }
+    const version = (known?.version ?? 0) + 1;
+    versions.set(doc.name, { text: doc.text, version });
+    return version;
+  };
+  // sent records one request carrying a document's text, answered or refused when
+  // the test says so. The server writes the text where its index and its other
+  // answers read it before it answers.
+  const sent = (what: string, name: string, text: string): Promise<void> => {
+    trace.push(`${timer.now} ${what} ${name} "${text}"`);
+    return new Promise<void>((resolve, reject) => {
+      unanswered.push({
+        name,
+        text,
+        answer: () => { held.set(name, text); trace.push(`${timer.now} answered ${name} "${text}"`); resolve(); },
+        refuse: () => { trace.push(`${timer.now} refused ${name} "${text}"`); reject(new Error('refused')); },
+      });
+    });
+  };
   const validations = createDocumentValidations<Doc>({
     key: (doc) => doc.name,
-    validate: (doc) => {
-      const text = doc.text;
-      trace.push(`${timer.now} validate ${doc.name} "${text}"`);
-      return new Promise<void>((resolve, reject) => {
-        unanswered.push({
-          name: doc.name,
-          text,
-          // The server writes the text where its index reads it before it
-          // answers.
-          answer: () => { held.set(doc.name, text); trace.push(`${timer.now} answered ${doc.name} "${text}"`); resolve(); },
-          refuse: () => { trace.push(`${timer.now} refused ${doc.name} "${text}"`); reject(new Error('refused')); },
-        });
-      });
+    validate: (doc) => sent('validate', doc.name, doc.text),
+    textAlone: (doc) => {
+      const { name, text } = doc;
+      return () => sent('text', name, text);
     },
+    version: versionOf,
     timer,
     pauseMs: () => PAUSE_MS,
   });
@@ -128,6 +146,10 @@ function harness(): Harness {
     held,
     trace,
     press: () => readAfterValidations(() => validations.answered(), read),
+    complete: (doc) => validations.ask(doc, async () => {
+      trace.push(`${timer.now} asked, ${doc.name} held as "${held.get(doc.name) ?? 'nothing'}"`);
+      return 'offers';
+    }),
     answer: (name) => settle(name, 'answer'),
     refuse: (name) => settle(name, 'refuse'),
   };
@@ -322,19 +344,163 @@ describe('document validations', () => {
 });
 
 // A completion's range is counted in the text the server holds, so it is asked
-// only once the server holds the buffer's.
-describe('askAfterValidations', () => {
-  it('asks once the validation still waiting out its pause has been answered', async () => {
+// only once the server holds the text it is about.
+describe('a question counted in a document\'s text', () => {
+  it('sends the text typed since alone, and leaves its validation to the end of the pause', async () => {
     const h = harness();
-    const doc = { name: 'a.yaml', text: 'target: d' };
-    h.validations.changed(doc);
-    const asked = askAfterValidations(() => h.validations.answered(), async () => {
-      h.trace.push(`asked, the server holding ${h.held.get('a.yaml') ?? 'nothing'}`);
-      return 'offers';
-    });
+    const a: Doc = { name: 'a.yaml', text: 'target: d' };
+    h.validations.send(a);
+    await h.answer('a.yaml');
+    a.text = 'target: di';
+    h.validations.changed(a);
+    h.timer.advance(20);
+    const asked = h.complete(a);
     await drained();
+    h.timer.advance(5);
     await h.answer('a.yaml');
     assert.strictEqual(await asked, 'offers');
-    assert.strictEqual(h.trace[h.trace.length - 1], 'asked, the server holding target: d');
+    h.timer.advance(1000);
+    assert.deepStrictEqual(h.trace, [
+      '0 validate a.yaml "target: d"',
+      '0 answered a.yaml "target: d"',
+      '20 text a.yaml "target: di"',
+      '25 answered a.yaml "target: di"',
+      '25 asked, a.yaml held as "target: di"',
+      '300 validate a.yaml "target: di"',
+    ]);
+  });
+
+  it('is asked at once where nothing was typed since the last answer', async () => {
+    const h = harness();
+    const a: Doc = { name: 'a.yaml', text: 'a1' };
+    h.validations.send(a);
+    await h.answer('a.yaml');
+    assert.strictEqual(await h.complete(a), 'offers');
+    assert.deepStrictEqual(h.trace.slice(2), ['0 asked, a.yaml held as "a1"']);
+  });
+
+  it('waits for the validation already carrying the text, and sends nothing more', async () => {
+    const h = harness();
+    const a: Doc = { name: 'a.yaml', text: 'a1' };
+    h.validations.send(a);
+    const asked = h.complete(a);
+    await drained();
+    h.timer.advance(120);
+    await h.answer('a.yaml');
+    await asked;
+    assert.deepStrictEqual(h.trace, [
+      '0 validate a.yaml "a1"',
+      '120 answered a.yaml "a1"',
+      '120 asked, a.yaml held as "a1"',
+    ]);
+  });
+
+  it('waits for no other document, and leaves another document\'s pause alone', async () => {
+    const h = harness();
+    const a: Doc = { name: 'a.yaml', text: 'a1' };
+    h.validations.send(a);
+    await h.answer('a.yaml');
+    h.validations.send({ name: 'b.yaml', text: 'b1' });
+    h.validations.changed({ name: 'c.yaml', text: 'c1' });
+    assert.strictEqual(await h.complete(a), 'offers');
+    assert.deepStrictEqual(h.trace.slice(2), [
+      '0 validate b.yaml "b1"',
+      '0 asked, a.yaml held as "a1"',
+    ]);
+  });
+
+  // An earlier text still being read could be recorded after the one sent for the
+  // question, so that one is sent only once the earlier is answered; and the
+  // validation of the pause that ends meanwhile follows the question.
+  it('sends the text after an earlier validation is answered, and holds the next one back until it is asked', async () => {
+    const h = harness();
+    const a: Doc = { name: 'a.yaml', text: 'target: d' };
+    h.validations.send(a);
+    a.text = 'target: di';
+    h.validations.changed(a);
+    const asked = h.complete(a);
+    await drained();
+    h.timer.advance(900);
+    await h.answer('a.yaml');
+    h.timer.advance(5);
+    await h.answer('a.yaml');
+    assert.strictEqual(await asked, 'offers');
+    await drained();
+    h.timer.advance(1000);
+    assert.deepStrictEqual(h.trace, [
+      '0 validate a.yaml "target: d"',
+      '900 answered a.yaml "target: d"',
+      '900 text a.yaml "target: di"',
+      '905 answered a.yaml "target: di"',
+      '905 asked, a.yaml held as "target: di"',
+      '905 validate a.yaml "target: di"',
+    ]);
+  });
+
+  it('is asked in the text it was put about when the reader types on while it waits', async () => {
+    const h = harness();
+    const a: Doc = { name: 'a.yaml', text: 'target: d' };
+    h.validations.send(a);
+    a.text = 'target: di';
+    h.validations.changed(a);
+    const asked = h.complete(a);
+    h.timer.advance(100);
+    a.text = 'target: dif';
+    h.validations.changed(a);
+    await h.answer('a.yaml');
+    await h.answer('a.yaml');
+    assert.strictEqual(await asked, 'offers');
+    h.timer.advance(1000);
+    assert.deepStrictEqual(h.trace.slice(1), [
+      '100 answered a.yaml "target: d"',
+      '100 text a.yaml "target: di"',
+      '100 answered a.yaml "target: di"',
+      '100 asked, a.yaml held as "target: di"',
+      '400 validate a.yaml "target: dif"',
+    ]);
+  });
+
+  it('is not asked where the server was sent a later text meanwhile', async () => {
+    const h = harness();
+    const a: Doc = { name: 'a.yaml', text: 'a1' };
+    h.validations.send(a);
+    const asked = h.complete(a);
+    a.text = 'a2';
+    h.validations.changed(a);
+    const pressed = h.press();
+    await h.answer('a.yaml');
+    await h.answer('a.yaml');
+    await pressed;
+    assert.strictEqual(await asked, undefined);
+    assert.deepStrictEqual(h.trace.filter((t) => t.includes('asked')), []);
+  });
+
+  it('holds back no validation from a press of the Catalog panel\'s Refresh', async () => {
+    const h = harness();
+    const a: Doc = { name: 'a.yaml', text: 'a1' };
+    h.validations.send(a);
+    a.text = 'a2';
+    h.validations.changed(a);
+    const asked = h.complete(a);
+    await drained();
+    h.timer.advance(400);
+    const pressed = h.press();
+    await h.answer('a.yaml');
+    await h.answer('a.yaml');
+    await pressed;
+    assert.strictEqual(await asked, 'offers');
+    assert.deepStrictEqual(h.trace.slice(1), [
+      '400 validate a.yaml "a2"',
+      '400 answered a.yaml "a1"',
+      '400 answered a.yaml "a2"',
+      '400 read [["a.yaml","a2"]]',
+      '400 asked, a.yaml held as "a2"',
+    ]);
+  });
+
+  it('is asked about a document nothing was sent for', async () => {
+    const h = harness();
+    assert.strictEqual(await h.complete({ name: 'a.yaml', text: 'a1' }), 'offers');
+    assert.deepStrictEqual(h.trace, ['0 asked, a.yaml held as "nothing"']);
   });
 });
