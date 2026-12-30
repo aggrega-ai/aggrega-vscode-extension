@@ -278,6 +278,7 @@ jobs:
             /tmp/es/*/suite.json
             /tmp/es/*/suite.txt
             /tmp/es/*/suite.checks.json
+            /tmp/es/*/*/logs/cli.log
           retention-days: 30
           overwrite: true
           if-no-files-found: warn
