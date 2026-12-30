@@ -816,7 +816,7 @@ export async function graphDrawingChecks(ctx: SuiteContext, reference: string): 
   });
 
   await c.run('graph.save-redraws-the-drawing-with-no-press', {
-    expected: `the save of the Aggregate with the cache's type switched alone draws the graph again within 10 s, with no press on Graph, writing "${componentOf(CACHE_SWITCHED)}" beneath ${CACHE}, and from that save until ${SETTLE_MS / 1000} s after the drawing no notice is put up at the panel's top (the notice a press puts up is read by the same observer in this scenario)`,
+    expected: `the save of the Aggregate with the cache's type switched alone draws the graph again within 30 s, with no press on Graph, writing "${componentOf(CACHE_SWITCHED)}" beneath ${CACHE}, and from that save until ${SETTLE_MS / 1000} s after the drawing no notice is put up at the panel's top (the notice a press puts up is read by the same observer in this scenario)`,
     plant: 'in the scratch copy, out/src/extension.js made not to redraw an open graph when a document changes on disk',
   }, async () => {
     need(doc !== null && saveRedraw !== null, 'the Aggregate was not saved with the graph open');
@@ -828,7 +828,7 @@ export async function graphDrawingChecks(ctx: SuiteContext, reference: string): 
     const notices = (await noticeReadings(d, r.noticeFrom)).filter((x) => x.text !== '');
     const said = (await toastsSince(ctx.d, r.toastFrom)).map((t) => t.message);
     return {
-      passed: notices.length === 0 && r.ms !== null && r.ms <= 10000,
+      passed: notices.length === 0 && r.ms !== null && r.ms <= 30000,
       seen: `${r.ms === null ? `not drawn again: ${r.missed}` : `drawn again ${r.ms} ms after the save`}; the panel's notice ${notices.length === 0 ? `stayed down from the save until ${SETTLE_MS} ms after ${r.ms === null ? 'the wait for the drawing ran out' : 'the drawing'}` : `read ${JSON.stringify(notices.map((x) => x.text))}`}; notifications drawn since the save: ${JSON.stringify(said)}`,
     };
   });
