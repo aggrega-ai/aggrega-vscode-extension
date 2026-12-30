@@ -69,8 +69,10 @@ jobs:
       contents: read
     outputs:
       scenarios: ${{ steps.list.outputs.scenarios }}
+      cli-commit: ${{ steps.cli.outputs.commit }}
     steps:
       - name: Check out the extension with its history and tags
+        id: extension
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           path: aggrega-vscode-extension
@@ -79,6 +81,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out the compiler beside it
+        id: cli
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: aggrega-ai/aggrega-cli
@@ -89,6 +92,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out the catalog beside it
+        id: hub
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: aggrega-ai/aggrega-hub
@@ -99,6 +103,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out the documentation examples beside it
+        id: docs
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: aggrega-ai/aggrega-docs
@@ -108,6 +113,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out the wire contract beside it
+        id: abi
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: aggrega-ai/aggrega-abi
@@ -170,11 +176,19 @@ jobs:
         id: list
         env:
           ONLY: ${{ inputs.scenarios }}
+          EXTENSION_COMMIT: ${{ steps.extension.outputs.commit }}
+          CLI_COMMIT: ${{ steps.cli.outputs.commit }}
+          HUB_COMMIT: ${{ steps.hub.outputs.commit }}
+          DOCS_COMMIT: ${{ steps.docs.outputs.commit }}
+          ABI_COMMIT: ${{ steps.abi.outputs.commit }}
         run: |
           set -euo pipefail
-          for r in aggrega-vscode-extension aggrega-cli aggrega-hub aggrega-docs aggrega-abi; do
-            printf '%s %s\n' "$r" "$(git -C "$r" rev-parse HEAD)"
-          done | tee commits.txt
+          printf '%s %s\n' \
+            aggrega-vscode-extension "$EXTENSION_COMMIT" \
+            aggrega-cli "$CLI_COMMIT" \
+            aggrega-hub "$HUB_COMMIT" \
+            aggrega-docs "$DOCS_COMMIT" \
+            aggrega-abi "$ABI_COMMIT" | tee commits.txt
           node -e '
             const all = Object.keys(require("./aggrega-vscode-extension/out/test/e2e/suite.js").SCENARIO_CHECKS);
             const only = (process.env.ONLY ?? "").split(",").map((s) => s.trim()).filter((s) => s !== "");
@@ -258,12 +272,13 @@ jobs:
       - name: Run the scenario
         env:
           SCENARIO: ${{ matrix.scenario }}
+          COMPILER_COMMIT: ${{ needs.prepare.outputs.cli-commit }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/es
           node aggrega-vscode-extension/out/test/e2e/run.js suite --scratch /tmp/es \
             --compiler "$PWD/aggrega-vscode-extension/out/test-fixtures/aggrega" \
-            --compiler-commit "$(git -C aggrega-cli rev-parse HEAD)" \
+            --compiler-commit "$COMPILER_COMMIT" \
             --catalog "$PWD/aggrega-hub/aggrega-catalog" \
             --registry-server "$PWD/tools/zot" \
             --importer-catalog "$PWD/importers" \
