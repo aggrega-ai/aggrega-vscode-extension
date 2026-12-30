@@ -23,7 +23,7 @@ import { runCompiler, ScratchHome } from './cli';
 import { LIST_PANEL_TITLES, restoring } from './commands-panel';
 import { FixtureError, FixtureProof, readTree, sameTree } from './fixtures';
 import {
-  answerFolderDialog, Chooser, chooser, closeChooser, dialogsSeen, drawnDialog, DrawnDialog, EDITOR_CANCEL, enterIntoDialog, openFolderHere, OUTPUT_DIALOG, OVERLAY_DIRECTORY_DIALOG, pickersSeen,
+  answerFileDialog, answerFolderDialog, Chooser, chooser, closeChooser, dialogsSeen, drawnDialog, DrawnDialog, EDITOR_CANCEL, enterIntoDialog, openFolderHere, OUTPUT_DIALOG, OVERLAY_DIRECTORY_DIALOG, pickersSeen,
   pressChooserButton, takeChooserRow, ToastLedger, waitChooser,
 } from './levels';
 import { referenceAnswer } from './reference';
@@ -386,16 +386,6 @@ async function dialogIn(ctx: SuiteContext, title: string, dir: string, marker: s
   const entered = await enterIntoDialog(ctx.d, `${dir}/`, `the dialog titled "${title}"`);
   if (entered === null || entered.value !== `${dir}/`) { throw new Error(`the dialog titled "${title}" reads ${JSON.stringify(entered?.value ?? null)}, not ${JSON.stringify(`${dir}/`)}, so what it lists is not that directory`); }
   return waitChooser(ctx.d, `the dialog titled "${title}" listing ${dir}`, (q) => q.title === title && q.value === `${dir}/` && q.rows.some((r) => r.label === marker), 10000);
-}
-
-// answerFileDialog enters a file into the file dialog drawn as `answerFolderDialog`
-// enters a folder, and accepts it with the dialog's own button once the box reads
-// exactly that file; that helper answers a folder, whose path it ends with a
-// slash.
-async function answerFileDialog(ctx: SuiteContext, file: string, accept: string): Promise<void> {
-  const entered = await enterIntoDialog(ctx.d, file, 'the file dialog');
-  if (entered === null || entered.value !== file) { throw new Error(`the file dialog reads ${JSON.stringify(entered?.value ?? null)}, not ${JSON.stringify(file)}, so its button would take a file nobody named`); }
-  await pressChooserButton(ctx.d, accept);
 }
 
 const labelsOf = (q: Chooser): string[] => q.rows.map((r) => r.label);
@@ -761,9 +751,9 @@ export async function listPanelOperationsChecks(ctx: SuiteContext, opts: { regis
     const scopeQuestion = await waitChooser(ctx.d, 'the scope being asked for', (q) => q.title === SCOPE_QUESTION.title && q.rows.length > 0, 10000);
     await takeChooserRow(ctx.d, scopes[1]);
     const artifactDialog = await dialogIn(ctx, ARTIFACT_DIALOG.title, g.dir, 'output');
-    await answerFileDialog(ctx, g.artifact, ARTIFACT_DIALOG.accept);
+    await answerFileDialog(ctx.d, g.artifact, () => pressChooserButton(ctx.d, ARTIFACT_DIALOG.accept));
     const overlayFileDialog = await dialogIn(ctx, OVERLAY_FILE_DIALOG.title, g.dir, 'output');
-    await answerFileDialog(ctx, g.overlayFile, OVERLAY_FILE_DIALOG.accept);
+    await answerFileDialog(ctx.d, g.overlayFile, () => pressChooserButton(ctx.d, OVERLAY_FILE_DIALOG.accept));
     const outputDialog = await dialogIn(ctx, OUTPUT_DIALOG.title, g.dir, 'output');
     await answerFolderDialog(ctx.d, g.output, OUTPUT_DIALOG.accept);
     const consent = await waitDialog(ctx, 'the generation asking for consent', generationConsent(g.output));

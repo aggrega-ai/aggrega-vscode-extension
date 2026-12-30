@@ -1387,11 +1387,22 @@ async function clearHover(driver: UiDriver): Promise<void> {
 //
 // The hover left standing from an earlier rest is cleared first, so the words
 // read are the hover of this point and not the last one's.
+//
+// A list drawn again under a resting pointer drops the hover that was about to be
+// drawn, and only a pointer that moves asks for another. So the pointer comes back
+// to the point every few seconds until the bound is spent.
 export async function hoverAt(driver: UiDriver, at: { x: number; y: number }, boundMs = 5000): Promise<string> {
   await clearHover(driver);
-  await driver.moveTo({ x: at.x + 1, y: at.y });
-  await driver.moveTo(at);
-  return until('a hover being drawn', boundMs, () => hoverText(driver), (t) => t !== '').catch(() => '');
+  let restedAt = 0;
+  return until('a hover being drawn', boundMs, async () => {
+    const drawn = await hoverText(driver);
+    if (drawn === '' && Date.now() - restedAt >= 5000) {
+      await driver.moveTo({ x: at.x + 1, y: at.y });
+      await driver.moveTo(at);
+      restedAt = Date.now();
+    }
+    return drawn;
+  }, (t) => t !== '').catch(() => '');
 }
 
 // ---- the command palette ------------------------------------------------------

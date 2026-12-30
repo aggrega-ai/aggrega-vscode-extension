@@ -320,6 +320,29 @@ export async function enterIntoDialog(d: UiDriver, text: string, what: string): 
   return reading;
 }
 
+// answerFileDialog enters a file's path into a file dialog drawn as a list and
+// takes it with `accept`, once the box has held that path a moment. A dialog still
+// working out what the path names when it is accepted stays drawn, so one that does
+// is entered and accepted again, up to three times. It accepts on no other reading,
+// and a dialog nothing closes is refused naming what it reads.
+export async function answerFileDialog(d: UiDriver, file: string, accept: () => Promise<unknown>): Promise<void> {
+  const title = (await waitChooser(d, 'the file dialog', () => true)).title;
+  let reading: Chooser | null = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    reading = await enterIntoDialog(d, file, 'the file dialog');
+    const kept = await holds(CHOOSER_SETTLE_MS, () => chooser(d), (c) => c !== null && c.title === title && c.value === file, 100);
+    if (!kept.held) {
+      reading = kept.broke ?? reading;
+      continue;
+    }
+    await accept();
+    const closed = await until('the file dialog closing', 5000, () => chooser(d), (c) => c === null || c.title !== title).then(() => true, () => false);
+    if (closed) { return; }
+    reading = await chooser(d);
+  }
+  throw new Error(`the file dialog titled ${JSON.stringify(title)} is still drawn after three answers; it reads ${JSON.stringify(reading?.value ?? null)} under the message ${JSON.stringify(reading?.message ?? '')}, not ${JSON.stringify(file)} accepted`);
+}
+
 // answerFolderDialog enters a folder into a folder dialog drawn as a list and
 // accepts it with the dialog's own button, as a person picks a folder there. It
 // refuses to press the button unless the dialog reads exactly that folder, and

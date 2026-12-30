@@ -16,13 +16,13 @@ import {
 import { Judgement, need, Unreachable } from './checks';
 import { makeScratchHome, runCompiler, ScratchHome } from './cli';
 import { UNREACHABLE_HOST } from './fixtures';
-import { enterIntoDialog } from './levels';
+import { answerFileDialog } from './levels';
 import { referenceAnswer } from './reference';
 import { makeSigningKey, PUBLISHED_ENTITY, ScratchRegistry, StubRegistries, WITHDRAWN_PLUGIN_LINK } from './registry';
 import { capture, closeAllEditors, ready, run, send, SuiteContext, theServer } from './suite-context';
 import { INDEX_BUILD_OPENING, pressViewAction, REGISTRIES_HEAD } from './suite-storefront';
 import {
-  drawnTreeRows, guard, holds, NotificationReading, notificationReadings, pickQuickInputRow, pressPanelAction, QuickInput, quickInput, RUNNING, sleep, stated, stopWatchingNotification, Toast, toasts,
+  drawnTreeRows, guard, holds, NotificationReading, notificationReadings, pickQuickInputRow, pressPanelAction, QuickInput, quickInput, RUNNING, stated, stopWatchingNotification, Toast, toasts,
   toastsSince, treeRows, until, waitQuickInput, waitStatus, waitToast, watchNotification,
 } from './workbench';
 
@@ -289,12 +289,7 @@ async function answerTrustByHand(ctx: SuiteContext, host: string, identities: st
   if (keyFile === null) { return; }
   const keyTitle = keyDialogTitle(host);
   await waitQuickInput(ctx.d, 'the file dialog for the public key', (q) => q.title === keyTitle, 15000);
-  const entered = await enterIntoDialog(ctx.d, keyFile, 'the file dialog');
-  if (entered === null || entered.value !== keyFile) { throw new Error(`the file dialog reads ${JSON.stringify(entered?.value ?? null)}, not ${JSON.stringify(keyFile)}, so accepting it would take a file nobody named`); }
-  await ctx.d.press('Enter');
-  await sleep(800);
-  const still = await quickInput(ctx.d);
-  if (still !== null && still.title === keyTitle) { await ctx.d.press('Enter'); await sleep(800); }
+  await answerFileDialog(ctx.d, keyFile, () => ctx.d.press('Enter'));
 }
 
 // readsCompleted says whether a completed registration's line opens by naming the
