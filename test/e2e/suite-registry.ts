@@ -16,6 +16,7 @@ import {
 import { Judgement, need, Unreachable } from './checks';
 import { makeScratchHome, runCompiler, ScratchHome } from './cli';
 import { UNREACHABLE_HOST } from './fixtures';
+import { enterIntoDialog } from './levels';
 import { referenceAnswer } from './reference';
 import { makeSigningKey, PUBLISHED_ENTITY, ScratchRegistry, StubRegistries, WITHDRAWN_PLUGIN_LINK } from './registry';
 import { capture, closeAllEditors, ready, run, send, SuiteContext, theServer } from './suite-context';
@@ -268,8 +269,8 @@ async function registerThrough(ctx: SuiteContext, host: string, asked: Asked = N
 
 // answerTrustByHand answers the drawn question as a person does: the row naming
 // what is to be pinned; where that row asks for identities, each typed into its
-// own prompt and then an empty one ending the list; and the key file's path typed
-// into the file dialog.
+// own prompt and then an empty one ending the list; and the key file's path
+// entered into the file dialog.
 async function answerTrustByHand(ctx: SuiteContext, host: string, identities: string[], keyFile: string | null): Promise<void> {
   const row = identities.length > 0 && keyFile !== null ? TRUST_BY_HAND_ROWS[2] : identities.length > 0 ? TRUST_BY_HAND_ROWS[0] : TRUST_BY_HAND_ROWS[1];
   await pickQuickInputRow(ctx.d, row);
@@ -288,9 +289,8 @@ async function answerTrustByHand(ctx: SuiteContext, host: string, identities: st
   if (keyFile === null) { return; }
   const keyTitle = keyDialogTitle(host);
   await waitQuickInput(ctx.d, 'the file dialog for the public key', (q) => q.title === keyTitle, 15000);
-  await ctx.d.press('Control+a');
-  await ctx.d.type(keyFile);
-  await waitQuickInput(ctx.d, `the file dialog reading ${keyFile}`, (q) => q.title === keyTitle && q.value === keyFile, 5000);
+  const entered = await enterIntoDialog(ctx.d, keyFile, 'the file dialog');
+  if (entered === null || entered.value !== keyFile) { throw new Error(`the file dialog reads ${JSON.stringify(entered?.value ?? null)}, not ${JSON.stringify(keyFile)}, so accepting it would take a file nobody named`); }
   await ctx.d.press('Enter');
   await sleep(800);
   const still = await quickInput(ctx.d);
