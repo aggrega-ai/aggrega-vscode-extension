@@ -15,7 +15,7 @@ import {
   visibilityReadings, watchNotice, watchVisibility,
 } from './graph-drawing';
 import {
-  findGraphPanel, graphCouldNotBeDrawn, graphState, graphTabInFront, pointAtNode, pressNode, putAwayNotifications, readPanel, revealGraphTab, showGraph,
+  findGraphPanel, GRAPH_PANEL_OPENING, graphCouldNotBeDrawn, graphState, graphTabInFront, pointAtNode, pressNode, putAwayNotifications, readPanel, revealGraphTab, showGraph,
 } from './graph-panel';
 import { DiagnosticEntry } from './probe-client';
 import { readStat } from './processes';
@@ -1017,11 +1017,14 @@ export async function graphDrawingChecks(ctx: SuiteContext, reference: string): 
     // The panel this press opened is a new document, so the observer installed
     // in it now records, from its first reading on, only this panel's states.
     await watchNotice(d);
-    const named = await waited(until('the panel naming the failure', 60000, () => noticeReadings(d), (v) => v.some((x) => x.text !== '' && !x.text.startsWith(layingOut(RELEASE)))));
+    // Neither the words the document opens with nor those it lays a drawing out under
+    // are what the press ended in.
+    const ended = (x: { text: string }): boolean => x.text !== '' && x.text !== GRAPH_PANEL_OPENING && !x.text.startsWith(layingOut(RELEASE));
+    const named = await waited(until('the panel naming the failure', 60000, () => noticeReadings(d), (v) => v.some(ended)));
     const nothing = (v: { outOfDate: boolean; nodes: number }[]): boolean => v.every((x) => !x.outOfDate && x.nodes === 0);
     const after = named.met ? await holds(SETTLE_MS, () => noticeReadings(d), nothing) : null;
     const readings = await noticeReadings(d);
-    const last = readings.filter((x) => x.text !== '' && !x.text.startsWith(layingOut(RELEASE))).pop();
+    const last = readings.filter(ended).pop();
     const passed = named.met && after !== null && after.held && nothing(readings) && last?.text === graphCouldNotBeDrawn(RELEASE, words);
     return {
       passed,
