@@ -3,8 +3,11 @@
 The unit suite never draws an editor. The end-to-end suite does: it launches the
 real editor with no display, loads this extension and a real `aggrega` language
 server into it, drives the workbench from outside, and checks what the editor
-shows and does. It is a runner of its own, run by hand and by nothing else. It
-runs on Linux, because it reads the processes it starts from `/proc`.
+shows and does. It is a runner of its own, started by hand: here with the
+commands below, or on GitHub-hosted runners with the `Editor suite` workflow
+(`.github/workflows/editor-suite.yml`), which runs each scenario in a job of its
+own over the commits it is given. It runs on Linux, because it reads the
+processes it starts from `/proc`.
 
 It compiles nothing and builds no compiler. Everything it tests is handed to it,
 and it refuses to start, naming the input, when one is missing or is not what it

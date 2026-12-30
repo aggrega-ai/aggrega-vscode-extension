@@ -1,0 +1,339 @@
+name: Editor suite
+
+# Runs the end-to-end suite (test/e2e/README.md) on GitHub-hosted runners, when
+# started by hand, over the commit it is started on and the named commits of the
+# repositories it reads beside this one. It launches the real editor with no
+# display, loads the extension and a real aggrega language server into it, and
+# checks what the editor shows and does.
+#
+#   prepare   checks out every repository at the commit named for it, builds the
+#             compiler's guests and the aggrega binary the suite drives (the
+#             compiler fixture of test/helpers/build-aggrega.ts), lays the core
+#             importers, compiles the extension, fetches the pinned zot registry
+#             server and the editor build the runner names, and hands the whole
+#             folder to the jobs below as one archive, file times included: the
+#             runner refuses a compiled file older than its source.
+#   scenario  one job for each scenario the compiled suite declares
+#             (SCENARIO_CHECKS in test/e2e/suite.ts), each with a runner and an
+#             editor of its own, so one red scenario is run again alone. The
+#             drawn text's font is an input of the width-dependent checks, so the
+#             job installs the Noto family and refuses to start when the system
+#             resolves another.
+#   verdict   reads every scenario's report and holds it to the checks the suite
+#             declares: each one reported exactly once, none failed and none not
+#             run. It prints the counts and the commits under test to the run's
+#             summary.
+on:
+  workflow_dispatch:
+    inputs:
+      aggrega-cli:
+        description: 'The aggrega-cli commit, tag or branch the language server is built from.'
+        required: false
+        default: main
+        type: string
+      aggrega-hub:
+        description: 'The aggrega-hub commit, tag or branch whose catalog the scenarios read.'
+        required: false
+        default: main
+        type: string
+      aggrega-docs:
+        description: 'The aggrega-docs commit, tag or branch whose examples the scenarios open.'
+        required: false
+        default: main
+        type: string
+      aggrega-abi:
+        description: 'The aggrega-abi commit, tag or branch whose wire contract the extension compiles against.'
+        required: false
+        default: main
+        type: string
+      scenarios:
+        description: 'A comma-separated subset of the scenarios; empty runs every one.'
+        required: false
+        default: ''
+        type: string
+
+run-name: "Editor suite: aggrega-cli ${{ inputs.aggrega-cli }}${{ inputs.scenarios && format(', only {0}', inputs.scenarios) || '' }}"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.aggrega-cli }}-${{ inputs.scenarios }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Build what the suite drives
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      scenarios: ${{ steps.list.outputs.scenarios }}
+    steps:
+      - name: Check out the extension with its history and tags
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: aggrega-vscode-extension
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Check out the compiler beside it
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: aggrega-ai/aggrega-cli
+          ref: ${{ inputs.aggrega-cli }}
+          path: aggrega-cli
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Check out the catalog beside it
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: aggrega-ai/aggrega-hub
+          ref: ${{ inputs.aggrega-hub }}
+          path: aggrega-hub
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Check out the documentation examples beside it
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: aggrega-ai/aggrega-docs
+          ref: ${{ inputs.aggrega-docs }}
+          path: aggrega-docs
+          sparse-checkout: language-reference/examples
+          persist-credentials: false
+
+      - name: Check out the wire contract beside it
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: aggrega-ai/aggrega-abi
+          ref: ${{ inputs.aggrega-abi }}
+          path: aggrega-abi
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: aggrega-cli/go.mod
+          cache: false
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+
+      - name: Install the Rust toolchains the compiler's guests pin
+        run: aggrega-cli/scripts/install-guest-rust-toolchains.sh --github-env "$RUNNER_TEMP/rust"
+
+      - name: Build the compiler's guests
+        run: aggrega-cli/scripts/build.sh
+
+      - name: Lay the core importers from those guests
+        run: aggrega-cli/scripts/gen-colocated-plugin-catalog.sh "$GITHUB_WORKSPACE/importers"
+
+      - name: Compile the extension
+        working-directory: aggrega-vscode-extension
+        run: |
+          set -euo pipefail
+          npm ci --no-audit --no-fund
+          npm run compile
+
+      - name: Build the language server the suite drives
+        working-directory: aggrega-vscode-extension
+        env:
+          AGGREGA_EDITOR_COMPILER_FIXTURE: '1'
+        run: npm run build-fixtures
+
+      - name: Fetch the pinned registry server
+        env:
+          ZOT_VERSION: v2.1.2
+          ZOT_SHA256: 4c3ec4a0e2e90312f2cfbbe4eb28f9fa8576112a303885eff12fbaed60486125
+        run: |
+          set -euo pipefail
+          mkdir -p tools
+          curl -fsSL -o tools/zot "https://github.com/project-zot/zot/releases/download/${ZOT_VERSION}/zot-linux-amd64"
+          echo "$ZOT_SHA256  tools/zot" | sha256sum -c -
+          chmod +x tools/zot
+
+      - name: Fetch the editor build the runner names
+        working-directory: aggrega-vscode-extension
+        run: node out/test/e2e/run.js fetch-editor --scratch "$RUNNER_TEMP/fetch"
+
+      - name: List the scenarios and record the commits under test
+        id: list
+        env:
+          ONLY: ${{ inputs.scenarios }}
+        run: |
+          set -euo pipefail
+          for r in aggrega-vscode-extension aggrega-cli aggrega-hub aggrega-docs aggrega-abi; do
+            printf '%s %s\n' "$r" "$(git -C "$r" rev-parse HEAD)"
+          done | tee commits.txt
+          node -e '
+            const all = Object.keys(require("./aggrega-vscode-extension/out/test/e2e/suite.js").SCENARIO_CHECKS);
+            const only = (process.env.ONLY ?? "").split(",").map((s) => s.trim()).filter((s) => s !== "");
+            const unknown = only.filter((s) => !all.includes(s));
+            if (unknown.length > 0) { console.error(`::error::no scenario is named ${unknown.join(", ")}`); process.exit(1); }
+            process.stdout.write(`scenarios=${JSON.stringify(only.length > 0 ? only : all)}\n`);
+          ' | tee -a "$GITHUB_OUTPUT"
+
+      - name: Pack the folder with its file times
+        run: |
+          set -euo pipefail
+          tar --format=posix --zstd -cf "$RUNNER_TEMP/suite.tar.zst" \
+            --exclude='aggrega-cli/plugins/*/target' --exclude='aggrega-cli/aggrega' \
+            aggrega-vscode-extension aggrega-cli aggrega-hub aggrega-docs aggrega-abi importers tools commits.txt
+          ls -lh "$RUNNER_TEMP/suite.tar.zst"
+
+      - name: Hand the folder to the jobs below
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: prepared-suite
+          path: ${{ runner.temp }}/suite.tar.zst
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+
+  scenario:
+    name: ${{ matrix.scenario }}
+    needs: prepare
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions: {}
+    strategy:
+      fail-fast: false
+      max-parallel: 15
+      matrix:
+        scenario: ${{ fromJSON(needs.prepare.outputs.scenarios) }}
+    steps:
+      - name: Install the editor's libraries and the fonts the checks measure
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libsecret-1-0 libxkbfile1 fontconfig fonts-noto-core
+          for face in system-ui sans-serif; do
+            family="$(fc-match -f '%{family}' "$face")"
+            echo "$face is drawn in $family"
+            [ "$family" = 'Noto Sans' ] || { echo "::error::$face resolves to $family, and the width-dependent checks are written for Noto Sans"; exit 1; }
+          done
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+
+      - name: Take the prepared folder
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: prepared-suite
+          path: ${{ runner.temp }}
+
+      - name: Unpack it with its file times
+        run: |
+          set -euo pipefail
+          tar --zstd -xpf "$RUNNER_TEMP/suite.tar.zst"
+          rm "$RUNNER_TEMP/suite.tar.zst"
+
+      - name: Run the scenario
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/es
+          node aggrega-vscode-extension/out/test/e2e/run.js suite --scratch /tmp/es \
+            --compiler "$PWD/aggrega-vscode-extension/out/test-fixtures/aggrega" \
+            --compiler-commit "$(git -C aggrega-cli rev-parse HEAD)" \
+            --catalog "$PWD/aggrega-hub/aggrega-catalog" \
+            --registry-server "$PWD/tools/zot" \
+            --importer-catalog "$PWD/importers" \
+            --only "$SCENARIO"
+
+      - name: Keep the scenario's report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: report-${{ matrix.scenario }}
+          path: |
+            /tmp/es/*/suite.json
+            /tmp/es/*/suite.txt
+            /tmp/es/*/suite.checks.json
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: warn
+
+  verdict:
+    name: Hold the reports to the declared checks
+    needs: [prepare, scenario]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions: {}
+    steps:
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+
+      - name: Take the prepared folder
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: prepared-suite
+          path: ${{ runner.temp }}
+
+      - name: Take every scenario's report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: report-*
+          path: reports
+
+      - name: Judge them
+        env:
+          SCENARIOS: ${{ needs.prepare.outputs.scenarios }}
+          SCENARIO_JOBS: ${{ needs.scenario.result }}
+        run: |
+          set -euo pipefail
+          tar --zstd -xf "$RUNNER_TEMP/suite.tar.zst" commits.txt aggrega-vscode-extension
+          node - <<'JS' | tee -a "$GITHUB_STEP_SUMMARY"
+          const fs = require('fs');
+          const path = require('path');
+          const { SCENARIO_CHECKS } = require(path.resolve('aggrega-vscode-extension/out/test/e2e/suite.js'));
+          const wanted = JSON.parse(process.env.SCENARIOS);
+          const problems = [];
+          const counts = {};
+          const files = fs.existsSync('reports')
+            ? fs.readdirSync('reports', { recursive: true }).filter((f) => path.basename(f) === 'suite.checks.json') : [];
+          const seen = new Map();
+          for (const f of files) {
+            for (const c of JSON.parse(fs.readFileSync(path.join('reports', f), 'utf8'))) {
+              const id = `${c.scenario}/${c.name}`;
+              seen.set(id, (seen.get(id) ?? 0) + 1);
+              counts[c.verdict] = (counts[c.verdict] ?? 0) + 1;
+              if (c.verdict === 'failed' || c.verdict === 'not run') { problems.push(`${c.verdict}: ${id}`); }
+            }
+          }
+          let declared = 0;
+          for (const s of wanted) {
+            for (const name of SCENARIO_CHECKS[s]) {
+              declared++;
+              const n = seen.get(`${s}/${name}`) ?? 0;
+              if (n !== 1) { problems.push(`reported ${n} times: ${s}/${name}`); }
+            }
+          }
+          if (process.env.SCENARIO_JOBS !== 'success') { problems.push(`the scenario jobs ended in ${process.env.SCENARIO_JOBS}`); }
+          const partial = wanted.length === Object.keys(SCENARIO_CHECKS).length ? '' : ' (a subset of the suite)';
+          console.log(`## Editor suite: ${problems.length === 0 ? 'green' : 'red'}${partial}\n`);
+          console.log(`${wanted.length} of ${Object.keys(SCENARIO_CHECKS).length} scenarios, ${declared} checks declared, ` +
+            `${Object.entries(counts).map(([v, n]) => `${n} ${v}`).join(', ')}\n`);
+          console.log(`Commits under test:\n\n${fs.readFileSync('commits.txt', 'utf8').trim().split('\n').map((l) => `- ${l}`).join('\n')}\n`);
+          for (const p of problems) { console.log(`- ${p}`); }
+          process.exitCode = problems.length === 0 ? 0 : 1;
+          JS
