@@ -242,6 +242,19 @@ jobs:
           tar --zstd -xpf "$RUNNER_TEMP/suite.tar.zst"
           rm "$RUNNER_TEMP/suite.tar.zst"
 
+      - name: Fill the machine's own compiled-module store
+        # This scenario's cache operations must leave the store under the home of
+        # whoever runs the suite as it was, which it can show only of a store that
+        # holds something. A build of one example, outside the checkouts, fills it.
+        if: ${{ matrix.scenario == 'gateway-cache' }}
+        run: |
+          set -euo pipefail
+          cp -r aggrega-docs/language-reference/examples/prometheus-scrape "$RUNNER_TEMP/example"
+          bin="$PWD/aggrega-vscode-extension/out/test-fixtures/aggrega"
+          catalog="$PWD/aggrega-hub/aggrega-catalog"
+          cd "$RUNNER_TEMP/example"
+          "$bin" build --release release-compose.yaml --offline --auto-pull --catalog "$catalog"
+
       - name: Run the scenario
         env:
           SCENARIO: ${{ matrix.scenario }}
