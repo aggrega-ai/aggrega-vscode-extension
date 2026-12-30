@@ -1,9 +1,16 @@
 name: Full checks
+# Each repository a run reads beside this one stands in the title. A scheduled
+# run has no inputs and reads each at main.
+run-name: "Full checks: aggrega-abi@${{ inputs.aggrega-abi || 'main' }} aggrega-cli@${{ inputs.aggrega-cli || 'main' }} aggrega-hub@${{ inputs.aggrega-hub || 'main' }}"
 
 # The checks too long for every push, on GitHub-hosted runners: nightly, when
 # main has moved since the last successful run of this workflow on main, and
 # whenever started by hand. A red run is reported through GitHub's notification
 # of a failed workflow run.
+#
+# Each repository a run checks out beside this one has an input of its name, the
+# commit or branch a run started by hand checks it out at; without one, as on the
+# nightly run, it is main.
 #
 #   main-moved        reads the commit the last successful run of this workflow
 #                     on main checked and, on a nightly run, skips every other
@@ -20,6 +27,19 @@ on:
   schedule:
     - cron: '29 3 * * *'
   workflow_dispatch:
+    inputs:
+      aggrega-abi:
+        description: The commit or branch of aggrega-abi whose wire contract the suite compiles against
+        type: string
+        default: main
+      aggrega-cli:
+        description: The commit or branch of aggrega-cli the compiler is built from
+        type: string
+        default: main
+      aggrega-hub:
+        description: The commit or branch of aggrega-hub the compiler's build reads
+        type: string
+        default: main
 
 permissions: {}
 
@@ -83,7 +103,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: aggrega-ai/aggrega-abi
-          ref: main
+          ref: ${{ inputs.aggrega-abi || 'main' }}
           path: aggrega-abi
           fetch-depth: 0
           fetch-tags: true
@@ -93,7 +113,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: aggrega-ai/aggrega-cli
-          ref: main
+          ref: ${{ inputs.aggrega-cli || 'main' }}
           path: aggrega-cli
           fetch-depth: 0
           fetch-tags: true
@@ -105,7 +125,7 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: aggrega-ai/aggrega-hub
-          ref: main
+          ref: ${{ inputs.aggrega-hub || 'main' }}
           path: aggrega-hub
           persist-credentials: false
 

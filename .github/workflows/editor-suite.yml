@@ -52,7 +52,7 @@ on:
         default: ''
         type: string
 
-run-name: "Editor suite: aggrega-cli ${{ inputs.aggrega-cli }}${{ inputs.scenarios && format(', only {0}', inputs.scenarios) || '' }}"
+run-name: "Editor suite: aggrega-cli@${{ inputs.aggrega-cli || 'main' }} aggrega-hub@${{ inputs.aggrega-hub || 'main' }} aggrega-docs@${{ inputs.aggrega-docs || 'main' }} aggrega-abi@${{ inputs.aggrega-abi || 'main' }}${{ inputs.scenarios && format(', only {0}', inputs.scenarios) || '' }}"
 
 permissions: {}
 
