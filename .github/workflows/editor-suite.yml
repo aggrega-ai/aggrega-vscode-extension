@@ -6,6 +6,13 @@ name: Editor suite
 # display, loads the extension and a real aggrega language server into it, and
 # checks what the editor shows and does.
 #
+# The language server is built against the releases its go.mod requires. An
+# aggrega-pdk, aggrega-abi or aggrega-schemas that is given is what it is built
+# against instead, through a Go workspace (aggrega-cli's
+# scripts/sibling-workspace.sh); the guests it embeds are still built against the
+# releases. Without an aggrega-abi value, the checkout of its main serves the
+# extension's own compile alone.
+#
 #   prepare   checks out every repository at the commit named for it, builds the
 #             compiler's guests and the aggrega binary the suite drives (the
 #             compiler fixture of test/helpers/build-aggrega.ts), lays the core
@@ -42,22 +49,34 @@ on:
         default: main
         type: string
       aggrega-abi:
-        description: 'The aggrega-abi commit, tag or branch whose wire contract the extension compiles against.'
+        description: 'The aggrega-abi commit, tag or branch whose wire contract the extension compiles against, and the language server is built against. Empty for main, and for the server the release its go.mod requires.'
         required: false
-        default: main
+        default: ''
         type: string
       scenarios:
         description: 'A comma-separated subset of the scenarios; empty runs every one.'
         required: false
         default: ''
         type: string
+      aggrega-pdk:
+        description: 'The aggrega-pdk commit, tag or branch the language server is built against; empty for the release its go.mod requires.'
+        required: false
+        default: ''
+        type: string
+      aggrega-schemas:
+        description: 'The aggrega-schemas commit, tag or branch the language server is built against; empty for the release its go.mod requires.'
+        required: false
+        default: ''
+        type: string
 
-run-name: "Editor suite: aggrega-cli@${{ inputs.aggrega-cli || 'main' }} aggrega-hub@${{ inputs.aggrega-hub || 'main' }} aggrega-docs@${{ inputs.aggrega-docs || 'main' }} aggrega-abi@${{ inputs.aggrega-abi || 'main' }}${{ inputs.scenarios && format(', only {0}', inputs.scenarios) || '' }}"
+run-name: "Editor suite: aggrega-cli@${{ inputs.aggrega-cli || 'main' }} aggrega-hub@${{ inputs.aggrega-hub || 'main' }} aggrega-docs@${{ inputs.aggrega-docs || 'main' }} aggrega-abi@${{ inputs.aggrega-abi || 'main' }} aggrega-pdk@${{ inputs.aggrega-pdk || 'go.mod' }} aggrega-schemas@${{ inputs.aggrega-schemas || 'go.mod' }}${{ inputs.scenarios && format(', only {0}', inputs.scenarios) || '' }}"
 
 permissions: {}
 
+# Every run has a group of its own, so hand runs never cancel or displace one
+# another.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.aggrega-cli }}-${{ inputs.scenarios }}
+  group: ${{ github.workflow }}-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -117,8 +136,32 @@ jobs:
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: aggrega-ai/aggrega-abi
-          ref: ${{ inputs.aggrega-abi }}
+          ref: ${{ inputs.aggrega-abi || 'main' }}
           path: aggrega-abi
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Check out aggrega-pdk beside it, when the run names one
+        id: pdk
+        if: ${{ inputs.aggrega-pdk }}
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: aggrega-ai/aggrega-pdk
+          ref: ${{ inputs.aggrega-pdk }}
+          path: aggrega-pdk
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Check out aggrega-schemas beside it, when the run names one
+        id: schemas
+        if: ${{ inputs.aggrega-schemas }}
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: aggrega-ai/aggrega-schemas
+          ref: ${{ inputs.aggrega-schemas }}
+          path: aggrega-schemas
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -134,6 +177,33 @@ jobs:
         with:
           node-version: '24.21.0'
           package-manager-cache: false
+
+      - name: Build against the sibling checkouts this run names
+        # aggrega-cli's scripts/sibling-workspace.sh (its --help is the contract)
+        # writes a Go workspace that replaces the module of each one named; the
+        # GOWORK set here is what every later step of the job runs go with.
+        if: ${{ inputs.aggrega-pdk || inputs.aggrega-abi || inputs.aggrega-schemas }}
+        env:
+          PDK: ${{ inputs.aggrega-pdk }}
+          ABI: ${{ inputs.aggrega-abi }}
+          SCHEMAS: ${{ inputs.aggrega-schemas }}
+        run: |
+          set -euo pipefail
+          siblings=()
+          [ -z "$PDK" ] || siblings+=("aggrega-pdk=$GITHUB_WORKSPACE/aggrega-pdk")
+          [ -z "$ABI" ] || siblings+=("aggrega-abi=$GITHUB_WORKSPACE/aggrega-abi")
+          [ -z "$SCHEMAS" ] || siblings+=("aggrega-schemas=$GITHUB_WORKSPACE/aggrega-schemas")
+          work="$(aggrega-cli/scripts/sibling-workspace.sh "$RUNNER_TEMP/workspace" "${siblings[@]}")"
+          echo "GOWORK=$work" >> "$GITHUB_ENV"
+          echo "SIBLINGS=${siblings[*]}" >> "$GITHUB_ENV"
+
+      - name: Show the modules the compiler is built from
+        # Fails when a module of a named repository is read from anywhere else.
+        if: ${{ inputs.aggrega-pdk || inputs.aggrega-abi || inputs.aggrega-schemas }}
+        run: |
+          set -euo pipefail
+          read -ra siblings <<< "$SIBLINGS"
+          aggrega-cli/scripts/sibling-workspace.sh --show "${siblings[@]}"
 
       - name: Install the Rust toolchains the compiler's guests pin
         run: aggrega-cli/scripts/install-guest-rust-toolchains.sh --github-env "$RUNNER_TEMP/rust"
@@ -181,6 +251,8 @@ jobs:
           HUB_COMMIT: ${{ steps.hub.outputs.commit }}
           DOCS_COMMIT: ${{ steps.docs.outputs.commit }}
           ABI_COMMIT: ${{ steps.abi.outputs.commit }}
+          PDK_COMMIT: ${{ steps.pdk.outputs.commit }}
+          SCHEMAS_COMMIT: ${{ steps.schemas.outputs.commit }}
         run: |
           set -euo pipefail
           printf '%s %s\n' \
@@ -189,6 +261,8 @@ jobs:
             aggrega-hub "$HUB_COMMIT" \
             aggrega-docs "$DOCS_COMMIT" \
             aggrega-abi "$ABI_COMMIT" | tee commits.txt
+          [ -z "$PDK_COMMIT" ] || echo "aggrega-pdk $PDK_COMMIT" | tee -a commits.txt
+          [ -z "$SCHEMAS_COMMIT" ] || echo "aggrega-schemas $SCHEMAS_COMMIT" | tee -a commits.txt
           node -e '
             const all = Object.keys(require("./aggrega-vscode-extension/out/test/e2e/suite.js").SCENARIO_CHECKS);
             const only = (process.env.ONLY ?? "").split(",").map((s) => s.trim()).filter((s) => s !== "");
