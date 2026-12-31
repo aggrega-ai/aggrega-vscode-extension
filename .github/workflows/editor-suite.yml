@@ -189,7 +189,9 @@ jobs:
         # aggrega-cli's scripts/sibling-workspace.sh (its --help is the contract):
         # with a sibling named, the later steps of the job run go in a workspace
         # that replaces its module, and this step fails when go reads it from
-        # anywhere but the checkout; with none named it does nothing.
+        # anywhere but the checkout. It is skipped with none named, so a run
+        # that names none can build an aggrega-cli commit without the script.
+        if: ${{ inputs.aggrega-pdk || inputs.aggrega-abi || inputs.aggrega-schemas }}
         run: aggrega-cli/scripts/sibling-workspace.sh --github-env
 
       - name: Install the Rust toolchains the compiler's guests pin
