@@ -5,7 +5,8 @@
 // back into the messages the other side reads. Decoding rather than searching
 // the raw bytes is deliberate: a substring match over a concatenated buffer
 // reports a hit for a method name that appears anywhere, including inside a
-// parameter, so it can report a notification that was never sent.
+// parameter, so it can report a notification that was never sent. A message still
+// arriving is left out until the rest of it is there.
 export function framesFrom(written: Buffer[]): Array<Record<string, unknown>> {
   const all = Buffer.concat(written);
   const messages: Array<Record<string, unknown>> = [];
@@ -18,6 +19,7 @@ export function framesFrom(written: Buffer[]): Array<Record<string, unknown>> {
     if (!match) { break; }
     const length = parseInt(match[1], 10);
     const bodyStart = headerEnd + 4;
+    if (bodyStart + length > all.byteLength) { break; }
     messages.push(JSON.parse(all.subarray(bodyStart, bodyStart + length).toString('utf8')));
     offset = bodyStart + length;
   }

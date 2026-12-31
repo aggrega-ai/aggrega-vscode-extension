@@ -199,13 +199,19 @@ describe('Daemon cooperative shutdown under load', function () {
   // afterEach so the large generated Aggregates do not accumulate in
   // the OS temp directory across runs.
   const scaffoldedRoots: string[] = [];
+  // Daemons started by startObserved; stopped in afterEach, so a case that
+  // fails half way leaves no compiler running behind it.
+  const observedDaemons: Daemon[] = [];
 
   before(function () {
     binaryPath = requireAggregaBinary(this, 'under-load shutdown suite');
     workspaceRoot = fixtureWorkspaceRoot();
   });
 
-  afterEach(function () {
+  afterEach(async function () {
+    while (observedDaemons.length > 0) {
+      await observedDaemons.pop()!.stop();
+    }
     while (scaffoldedRoots.length > 0) {
       const root = scaffoldedRoots.pop()!;
       fs.rmSync(root, { recursive: true, force: true });
@@ -213,10 +219,8 @@ describe('Daemon cooperative shutdown under load', function () {
   });
 
   // generateLargeAggregate returns aggregate-shaped YAML with the
-  // requested number of synthetic component references. Used by the
-  // slow-load case to push validate-handler runtime into the range
-  // where 5 concurrent runs exceed the daemon's 2-second drain
-  // budget.
+  // requested number of synthetic component references, so the drain-bound
+  // case has more work in flight than the drain-cleanly one.
   function generateLargeAggregate(componentCount: number): string {
     const lines: string[] = [
       'apiVersion: aggrega.ai/v1beta1',
@@ -257,12 +261,9 @@ describe('Daemon cooperative shutdown under load', function () {
     assert.strictEqual(daemon.getState(), DaemonState.Running);
 
     // Fire 10 simultaneous validate requests against small content.
-    // The daemon dispatcher serialises requests; with ~50-100ms per
-    // small-content request, 10 queued requests complete in well
-    // under the 2s drain budget. (An earlier iteration tried 30
-    // requests and discovered the queue runtime alone exceeded the
-    // budget; the drain timer fired before natural completion. 10
-    // gives a healthy margin.) Wrap each promise with .catch so the
+    // At ~50-100ms per small-content request, 10 of them complete well
+    // inside the drain grace even one after the other, where many more
+    // would not. Wrap each promise with .catch so the
     // generic-Error rejection that Daemon.stop emits on pending
     // requests doesn't crash the test.
     const requests: Promise<unknown>[] = [];
@@ -306,9 +307,9 @@ describe('Daemon cooperative shutdown under load', function () {
     assert.strictEqual(daemon.getState(), DaemonState.Running);
 
     // Fire 5 simultaneous validate requests against large content.
-    // 2000 components ≈ 12000 lines per fixture; the validate
-    // handler's per-request runtime should land high enough that
-    // 5 concurrent runs exceed the 2s drain budget.
+    // 2000 components ≈ 12000 lines per document. Whether the five
+    // finish inside the drain grace depends on the machine, and the
+    // assertions below hold either way.
     const largeContent = generateLargeAggregate(2000);
     const requests: Promise<unknown>[] = [];
     for (let i = 0; i < 5; i++) {
@@ -348,21 +349,22 @@ describe('Daemon cooperative shutdown under load', function () {
     );
   });
 
-  // scaffoldTier4Workspace writes a minimal Release closure into a temp
-  // directory: a config pointing at a local catalog, a single Release +
-  // Manifest, the named catalog Component, and a large mapping-style
-  // Aggregate with componentCount components of that type. The daemon's
-  // disambiguation cascade selects the lone Release at startup, so an
-  // aggrega/validate against aggregate.yaml exercises the Tier-4
-  // pipeline (resolve + topology + IR + analyze) rather than Tier-1
-  // parse-only. Returns the workspace root and the aggregate path/content.
+  // scaffoldTier4Workspace writes a complete Release closure into a temp
+  // directory: a config pointing at a local catalog, a Release, a Manifest,
+  // the catalog Component and Recipe they name, and an Aggregate with
+  // componentCount components of that type, each of them listed in the
+  // Release. An aggrega/validate of aggregate.yaml that names release.yaml
+  // runs the Tier-4 pipeline (resolve + topology + IR + analyze) and finds
+  // nothing to report. One that names no Release checks the document alone.
   function scaffoldTier4Workspace(componentCount: number): {
     root: string;
+    release: string;
     aggregateFile: string;
     aggregateContent: string;
   } {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aggrega-tier4-'));
     scaffoldedRoots.push(root);
+    const componentNames = Array.from({ length: componentCount }, (_, i) => `c${i}`);
     fs.writeFileSync(
       path.join(root, '.aggrega-config.yaml'),
       'workspace:\n  catalog_dirs:\n    - ./catalog\n',
@@ -377,8 +379,10 @@ describe('Daemon cooperative shutdown under load', function () {
         '  environment: test',
         '  version: "1.0.0"',
         'spec:',
-        '  aggregate: aggregate',
-        '  manifest: manifest',
+        '  aggregate: ./aggregate.yaml',
+        '  manifest: ./manifest.yaml',
+        '  components:',
+        ...componentNames.map(name => `    ${name}: {}`),
         '',
       ].join('\n'),
     );
@@ -390,14 +394,18 @@ describe('Daemon cooperative shutdown under load', function () {
         'metadata:',
         '  name: under-load-tier4-manifest',
         '  version: "1.0.0"',
-        'spec: {}',
+        'spec:',
+        '  mappings:',
+        '    components:',
+        '      type:',
+        '        example/web:1.0.0: compose/web:1.0.0',
         '',
       ].join('\n'),
     );
-    const catalogDir = path.join(root, 'catalog', 'components');
-    fs.mkdirSync(catalogDir, { recursive: true });
+    const componentDir = path.join(root, 'catalog', 'components');
+    fs.mkdirSync(componentDir, { recursive: true });
     fs.writeFileSync(
-      path.join(catalogDir, 'web.yaml'),
+      path.join(componentDir, 'web.yaml'),
       [
         'apiVersion: aggrega.ai/v1beta1',
         'kind: Component',
@@ -413,6 +421,30 @@ describe('Daemon cooperative shutdown under load', function () {
         '',
       ].join('\n'),
     );
+    const recipeDir = path.join(root, 'catalog', 'recipes');
+    fs.mkdirSync(recipeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(recipeDir, 'web.yaml'),
+      [
+        'apiVersion: aggrega.ai/v1beta1',
+        'kind: Recipe',
+        'metadata:',
+        '  name: web',
+        '  version: "1.0.0"',
+        'spec:',
+        '  capability: compose',
+        '  implements: example/web:1.0.0',
+        '  workload: |',
+        '    apiVersion: aggrega.ai/v1beta1',
+        '    kind: Workload',
+        '    containers:',
+        '      main:',
+        '        image: "nginx:1.27.5-alpine"',
+        '        ports:',
+        '          http: {{ .infra.port }}',
+        '',
+      ].join('\n'),
+    );
     const lines: string[] = [
       'apiVersion: aggrega.ai/v1beta1',
       'kind: Aggregate',
@@ -422,14 +454,14 @@ describe('Daemon cooperative shutdown under load', function () {
       'spec:',
       '  components:',
     ];
-    for (let i = 0; i < componentCount; i++) {
-      lines.push(`    c${i}:`);
+    for (const name of componentNames) {
+      lines.push(`    ${name}:`);
       lines.push('      type: example/web');
     }
     const aggregateContent = lines.join('\n') + '\n';
     const aggregateFile = path.join(root, 'aggregate.yaml');
     fs.writeFileSync(aggregateFile, aggregateContent);
-    return { root, aggregateFile, aggregateContent };
+    return { root, release: 'release.yaml', aggregateFile, aggregateContent };
   }
 
   // startObserved runs the real compiler as the daemon's subprocess and keeps
@@ -440,7 +472,6 @@ describe('Daemon cooperative shutdown under load', function () {
   async function startObserved(root: string): Promise<{
     daemon: Daemon;
     narration: string[];
-    proc: ChildProcessWithoutNullStreams;
     // Every answer the compiler wrote, in order; what it pushes unasked carries
     // no id and is left out.
     answers: () => Array<Record<string, unknown>>;
@@ -455,6 +486,7 @@ describe('Daemon cooperative shutdown under load', function () {
     proc.stdout.on('data', (chunk: Buffer) => output.push(chunk));
     const narration: string[] = [];
     const daemon = Daemon.__forTesting(settings, proc, msg => narration.push(msg));
+    observedDaemons.push(daemon);
     await daemon.request('aggrega/initialize', {
       capabilities: { general: { positionEncodings: ['utf-8', 'utf-16'] } },
       workspaceRoot: root,
@@ -462,7 +494,6 @@ describe('Daemon cooperative shutdown under load', function () {
     return {
       daemon,
       narration,
-      proc,
       answers: () => framesFrom(output).filter(message => message.id !== undefined),
       closed,
     };
@@ -474,55 +505,54 @@ describe('Daemon cooperative shutdown under load', function () {
     // compiler answers a request it finished and never answers one it gave up
     // on, so the answer to the validate is what tells the two apart.
     //
-    // The Aggregate is sized to finish well inside the drain grace. A larger one
-    // would show nothing: most of a Tier-4 validate cannot be interrupted, so
-    // past the grace a compiler that gave the validate up is still running too,
-    // exactly like one that kept it.
+    // The Aggregate is sized so that a validate takes a good part of a second:
+    // long enough that the shutdown finds it running, and well inside the drain
+    // grace, past which the compiler is told to give the validate up.
     const ws = scaffoldTier4Workspace(1000);
-    const { daemon, narration, proc, answers, closed } = await startObserved(ws.root);
-    try {
-      assert.strictEqual(answers().length, 1, 'only the handshake has been answered before the validate is sent');
+    const { daemon, narration, answers, closed } = await startObserved(ws.root);
+    // The request names its workspace, which Daemon.start() would otherwise
+    // supply, and the Release, without which only the document is checked.
+    const validate = (): Promise<unknown> => daemon.request('aggrega/validate', {
+      workspaceRoot: ws.root,
+      release: ws.release,
+      file: ws.aggregateFile,
+      content: ws.aggregateContent,
+    });
 
-      // The validate and the shutdown leave in the same turn, so the shutdown
-      // reaches the compiler while the validate is still running. The request
-      // names its workspace, which Daemon.start() would otherwise supply.
-      const pending = daemon
-        .request('aggrega/validate', {
-          workspaceRoot: ws.root,
-          file: ws.aggregateFile,
-          content: ws.aggregateContent,
-        })
-        .catch((err: unknown) => err);
-      await daemon.stop();
-      await pending;
-      await closed;
+    // The first validate of a session also pays for loading what it needs. Run
+    // to its end, it leaves the one under test only its own work to do, and it
+    // shows that the fixture reaches the Tier-4 pipeline: a result with nothing
+    // to report, and no `checked` saying that the document alone was read.
+    assert.deepStrictEqual(await validate(), { diagnostics: null });
+    const answeredBefore = answers().length;
 
-      assert.strictEqual(daemon.getState(), DaemonState.Stopped);
-      // Bounded: the ladder ran out rather than hanging on the validate.
-      assert.ok(
-        reachedAnOutcome(narration),
-        `expected the shutdown ladder to run to one of its outcomes rather than hang on the validate; ladder reported:\n${narration.join('\n')}`,
+    // The validate and the shutdown leave in the same turn, so the shutdown
+    // reaches the compiler while the validate is still running.
+    const pending = validate().catch((err: unknown) => err);
+    await daemon.stop();
+    await pending;
+    await closed;
+
+    assert.strictEqual(daemon.getState(), DaemonState.Stopped);
+    const [validated] = answers().slice(answeredBefore);
+    if (validated === undefined && narration.includes(ShutdownNarration.abandonRequest)) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        'Skipping tier-4 shutdown case: the drain grace closed before the validate finished; this machine is too slow for the fixture to show draining rather than cutting short',
       );
-      if (narration.includes(ShutdownNarration.abandonRequest)) {
-        // eslint-disable-next-line no-console
-        console.warn(
-          'Skipping tier-4 shutdown case: the drain grace closed before the validate finished; this machine is too slow for the fixture to show draining rather than cutting short',
-        );
-        this.skip();
-        return;
-      }
-      // Drained, not cut short: the compiler left on the first request, and
-      // wrote the validate's result before it did.
-      const [validated] = answers().slice(1);
-      assert.ok(
-        validated !== undefined && 'result' in validated,
-        `expected the compiler to answer the in-flight validate before leaving; it wrote ${JSON.stringify(validated)}; ladder reported:\n${narration.join('\n')}`,
-      );
-    } finally {
-      if (proc.exitCode === null && proc.signalCode === null) {
-        proc.kill('SIGKILL');
-      }
+      this.skip();
     }
+    // Drained, not cut short: the validate was finished and answered, and the
+    // compiler then left without having to be asked again.
+    assert.deepStrictEqual(
+      validated?.result,
+      { diagnostics: null },
+      `expected the compiler to answer the in-flight validate before leaving; it wrote ${JSON.stringify(validated)}; ladder reported:\n${narration.join('\n')}`,
+    );
+    assert.ok(
+      narration.includes(ShutdownNarration.cooperativeExit),
+      `expected the compiler to leave on the first request once the validate was answered; ladder reported:\n${narration.join('\n')}`,
+    );
   });
 });
 
