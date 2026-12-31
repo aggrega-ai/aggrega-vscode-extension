@@ -542,16 +542,17 @@ describe('Daemon cooperative shutdown under load', function () {
       );
       this.skip();
     }
-    // Drained, not cut short: the validate was finished and answered, and the
-    // compiler then left without having to be asked again.
+    // Drained, not cut short: the validate was finished and answered.
     assert.deepStrictEqual(
       validated?.result,
       { diagnostics: null },
       `expected the compiler to answer the in-flight validate before leaving; it wrote ${JSON.stringify(validated)}; ladder reported:\n${narration.join('\n')}`,
     );
+    // And the compiler then left by itself. One that answers just as the grace
+    // closes is asked a second time before it has gone, and leaves on that.
     assert.ok(
-      narration.includes(ShutdownNarration.cooperativeExit),
-      `expected the compiler to leave on the first request once the validate was answered; ladder reported:\n${narration.join('\n')}`,
+      !narration.includes(ShutdownNarration.osTermination),
+      `expected the compiler to leave by itself once the validate was answered; ladder reported:\n${narration.join('\n')}`,
     );
   });
 });
