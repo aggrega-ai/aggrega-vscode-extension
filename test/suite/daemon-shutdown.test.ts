@@ -5,17 +5,19 @@ import * as assert from 'node:assert';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import {
+  buildServeArgs,
   Daemon,
   DaemonState,
-  SHUTDOWN_DRAIN_GRACE_MS,
   ShutdownNarration,
 } from '../../src/daemon';
 import type { Settings } from '../../src/settings';
 import { settingsFromObject } from '../../src/settings';
 import { fixtureWorkspaceRoot, requireAggregaBinary } from '../helpers/build-aggrega';
+import { framesFrom } from '../helpers/frames';
 
 // recordShutdown builds a Daemon that keeps everything it reports, so a case can
 // read WHICH step of the shutdown ladder the daemon left on instead of inferring
@@ -98,7 +100,6 @@ describe('Daemon cooperative shutdown', function () {
       '-e',
       "process.stdin.on('data', () => {}); setInterval(() => {}, 60000);",
     ];
-    const { spawn } = await import('child_process');
     const stub = spawn(process.execPath, stubArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
 
     // Registered before stop() so the exit cannot be missed between the call
@@ -170,13 +171,12 @@ describe('Daemon cooperative shutdown', function () {
   });
 });
 
-// Under-load shutdown coverage. Both cases exercise the daemon's
-// drain-then-abort path under load. The client side cannot observe the
-// daemon's wire-level shutdown error envelopes — Daemon.stop()
-// pre-rejects all pending requests with a generic Error before awaiting
-// the drain — so the cases assert the extension-client property: stop()
-// under load drains in-flight work and returns bounded, without
-// deadlock.
+// Under-load shutdown coverage: the daemon's drain-then-abort path under
+// load. The client cannot observe what the daemon answers during a shutdown —
+// Daemon.stop() pre-rejects all pending requests with a generic Error before
+// awaiting the drain — so the first two cases assert the extension-client
+// property: stop() under load drains in-flight work and returns bounded,
+// without deadlock. The Tier-4 case reads the daemon's own output instead.
 //
 // Under drain-then-abort the FIRST aggrega/shutdown lets in-flight work
 // finish and the daemon exits as soon as its pool drains — there is no
@@ -432,102 +432,97 @@ describe('Daemon cooperative shutdown under load', function () {
     return { root, aggregateFile, aggregateContent };
   }
 
-  // measureTier4Runtime starts a daemon, runs one Tier-4 validate to
-  // completion, and returns the wall-clock time.
-  //
-  // This clock measures the MACHINE, not the daemon: it answers "is this
-  // fixture heavy enough here for draining to be distinguishable from cutting
-  // short", which is a question about how fast the hardware is, and a clock is
-  // the right instrument for that. The case's own claim is read from the
-  // shutdown ladder instead, so no clock decides whether the daemon behaved.
-  async function measureTier4Runtime(
-    root: string,
-    aggregateFile: string,
-    aggregateContent: string,
-  ): Promise<number> {
-    const daemon = new Daemon(
-      settingsFromObject({ binaryPath, respawnAttempts: 3, respawnWindowSeconds: 60 }),
-    );
-    await daemon.start(root);
-    const start = Date.now();
-    await daemon
-      .request('aggrega/validate', { file: aggregateFile, content: aggregateContent })
-      .catch((err: unknown) => err);
-    const elapsed = Date.now() - start;
-    await daemon.stop();
-    return elapsed;
+  // startObserved runs the real compiler as the daemon's subprocess and keeps
+  // what the compiler writes, so a case can read the compiler's own answers.
+  // Daemon.stop() settles every waiting request before it asks the compiler to
+  // leave, so an answer sent during the shutdown reaches no promise: the
+  // compiler's output is the only place it can be read.
+  async function startObserved(root: string): Promise<{
+    daemon: Daemon;
+    narration: string[];
+    proc: ChildProcessWithoutNullStreams;
+    // Every answer the compiler wrote, in order; what it pushes unasked carries
+    // no id and is left out.
+    answers: () => Array<Record<string, unknown>>;
+    // Settles once the compiler has gone AND its output has been read to the
+    // end. The exit alone can be reported while the pipe still holds an answer.
+    closed: Promise<unknown>;
+  }> {
+    const settings = settingsFromObject({ binaryPath, respawnAttempts: 3, respawnWindowSeconds: 60 });
+    const proc = spawn(binaryPath, buildServeArgs(settings), { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
+    const closed = once(proc, 'close');
+    const output: Buffer[] = [];
+    proc.stdout.on('data', (chunk: Buffer) => output.push(chunk));
+    const narration: string[] = [];
+    const daemon = Daemon.__forTesting(settings, proc, msg => narration.push(msg));
+    await daemon.request('aggrega/initialize', {
+      capabilities: { general: { positionEncodings: ['utf-8', 'utf-16'] } },
+      workspaceRoot: root,
+    });
+    return {
+      daemon,
+      narration,
+      proc,
+      answers: () => framesFrom(output).filter(message => message.id !== undefined),
+      closed,
+    };
   }
 
-  it('tier-4 shutdown: a long in-flight Tier-4 validate drains to completion, not cut short', async function () {
-    // Under drain-then-abort the FIRST aggrega/shutdown drains: an
-    // in-flight Tier-4 validate runs to completion rather than being cut
-    // short. The heavy cost of a large Tier-4 validate lives in a single
-    // straight-line resolve block, so it is not interruptible mid-block;
-    // the correct behavior is precisely that the drain lets it finish.
-    const ws = scaffoldTier4Workspace(40000);
-
-    // Calibrate against the drain grace itself. The observable claim below is
-    // that the daemon was STILL WORKING when the grace closed — it kept the
-    // validate rather than dropping it — and that is only observable when one
-    // uncancelled run outlasts the grace. On hardware fast enough to finish
-    // inside it the daemon answers the first request, which is correct
-    // behaviour and indistinguishable from cutting short, so skip rather than
-    // assert something this machine cannot show.
+  it('tier-4 shutdown: an in-flight Tier-4 validate drains to completion, not cut short', async function () {
+    // Under drain-then-abort the FIRST aggrega/shutdown drains: an in-flight
+    // Tier-4 validate runs to completion rather than being cut short. The
+    // compiler answers a request it finished and never answers one it gave up
+    // on, so the answer to the validate is what tells the two apart.
     //
-    // The threshold is the daemon's own SHUTDOWN_DRAIN_GRACE_MS rather than a
-    // number chosen here, so retuning the grace cannot leave the calibration
-    // pointed at a window that no longer exists.
-    const baseline = await measureTier4Runtime(ws.root, ws.aggregateFile, ws.aggregateContent);
-    if (baseline <= SHUTDOWN_DRAIN_GRACE_MS) {
-      // eslint-disable-next-line no-console
-      console.warn(
-        `Skipping tier-4 shutdown case: one Tier-4 run took ${baseline}ms, inside the ${SHUTDOWN_DRAIN_GRACE_MS}ms drain grace; this machine is too fast for the fixture to show draining rather than cutting short`,
+    // The Aggregate is sized to finish well inside the drain grace. A larger one
+    // would show nothing: most of a Tier-4 validate cannot be interrupted, so
+    // past the grace a compiler that gave the validate up is still running too,
+    // exactly like one that kept it.
+    const ws = scaffoldTier4Workspace(1000);
+    const { daemon, narration, proc, answers, closed } = await startObserved(ws.root);
+    try {
+      assert.strictEqual(answers().length, 1, 'only the handshake has been answered before the validate is sent');
+
+      // The validate and the shutdown leave in the same turn, so the shutdown
+      // reaches the compiler while the validate is still running. The request
+      // names its workspace, which Daemon.start() would otherwise supply.
+      const pending = daemon
+        .request('aggrega/validate', {
+          workspaceRoot: ws.root,
+          file: ws.aggregateFile,
+          content: ws.aggregateContent,
+        })
+        .catch((err: unknown) => err);
+      await daemon.stop();
+      await pending;
+      await closed;
+
+      assert.strictEqual(daemon.getState(), DaemonState.Stopped);
+      // Bounded: the ladder ran out rather than hanging on the validate.
+      assert.ok(
+        reachedAnOutcome(narration),
+        `expected the shutdown ladder to run to one of its outcomes rather than hang on the validate; ladder reported:\n${narration.join('\n')}`,
       );
-      this.skip();
-      return;
+      if (narration.includes(ShutdownNarration.abandonRequest)) {
+        // eslint-disable-next-line no-console
+        console.warn(
+          'Skipping tier-4 shutdown case: the drain grace closed before the validate finished; this machine is too slow for the fixture to show draining rather than cutting short',
+        );
+        this.skip();
+        return;
+      }
+      // Drained, not cut short: the compiler left on the first request, and
+      // wrote the validate's result before it did.
+      const [validated] = answers().slice(1);
+      assert.ok(
+        validated !== undefined && 'result' in validated,
+        `expected the compiler to answer the in-flight validate before leaving; it wrote ${JSON.stringify(validated)}; ladder reported:\n${narration.join('\n')}`,
+      );
+    } finally {
+      if (proc.exitCode === null && proc.signalCode === null) {
+        proc.kill('SIGKILL');
+      }
     }
-
-    const { daemon, narration } = recordShutdown(
-      settingsFromObject({ binaryPath, respawnAttempts: 3, respawnWindowSeconds: 60 }),
-    );
-    await daemon.start(ws.root);
-    assert.strictEqual(daemon.getState(), DaemonState.Running);
-
-    // Fire one Tier-4 validate the calibration has shown outlasts the drain
-    // grace, then request shutdown. The first shutdown drains, so the daemon
-    // keeps the validate rather than dropping it, and the grace closes with the
-    // validate still running. The abort and the force signals still cap the
-    // worst case, so stop() never hangs on the validate.
-    const pending = daemon
-      .request('aggrega/validate', { file: ws.aggregateFile, content: ws.aggregateContent })
-      .catch((err: unknown) => err);
-
-    await daemon.stop();
-    await pending;
-
-    assert.strictEqual(daemon.getState(), DaemonState.Stopped);
-    // Drained, not cut short — and the ladder says so outright. The second
-    // request is only ever sent because the drain grace closed with the daemon
-    // still alive, so its presence IS "the daemon kept the in-flight validate
-    // instead of dropping it and leaving". A daemon that cut the validate short
-    // would have answered the first request and the ladder would have stopped
-    // there, which an elapsed time can only reach at from outside the process.
-    //
-    // The calibration above is what makes this sound: it establishes that one
-    // uncancelled run outlasts the grace on this machine, so the daemon cannot
-    // legitimately have finished inside it.
-    assert.ok(
-      narration.includes(ShutdownNarration.abandonRequest),
-      `expected the drain grace to close with the validate still running — the daemon must keep in-flight work rather than drop it on the first request; ladder reported:\n${narration.join('\n')}`,
-    );
-    // Bounded: the ladder ran out rather than hanging on the validate. Which
-    // way out it took is deliberately unpinned — a validate long enough will
-    // outlast the abort grace too and be terminated, which is the ladder
-    // working, not a failure. The liveness bound is the suite timeout.
-    assert.ok(
-      reachedAnOutcome(narration),
-      `expected the shutdown ladder to run to one of its outcomes rather than hang on the validate; ladder reported:\n${narration.join('\n')}`,
-    );
   });
 });
 

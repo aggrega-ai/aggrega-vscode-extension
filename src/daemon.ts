@@ -76,11 +76,7 @@ const INITIALIZE_TIMEOUT_MS = 30000;
 // the daemon accepting new work and lets in-flight work finish; the
 // daemon then exits on its own. A daemon with no in-flight work exits
 // almost immediately.
-//
-// Exported because a caller that wants to know whether a workload is long
-// enough to outlast the drain would otherwise carry its own copy of this
-// number, and a copy agrees until this one is retuned.
-export const SHUTDOWN_DRAIN_GRACE_MS = 3000;
+const SHUTDOWN_DRAIN_GRACE_MS = 3000;
 
 // SHUTDOWN_ABORT_GRACE_MS bounds the wait after the SECOND aggrega/shutdown
 // (abort) before escalating to SIGTERM. The abort cancels in-flight work,
@@ -366,7 +362,9 @@ export class Daemon extends EventEmitter {
    * setState path so stateChange listeners fire as they would in
    * production. The subprocess is attached by the same attach() a
    * spawned one is, so its output is read, and its exit handled, as
-   * a spawned subprocess's would be.
+   * a spawned subprocess's would be. A caller that reads which
+   * step a shutdown reached passes `log`, as it would to the
+   * constructor.
    *
    * The double-underscore prefix and @internal tag mark this as a
    * test seam; production callers MUST NOT invoke it. Project lint
@@ -377,8 +375,9 @@ export class Daemon extends EventEmitter {
   static __forTesting(
     settings: Settings,
     proc: ChildProcessWithoutNullStreams,
+    log?: (msg: string) => void,
   ): Daemon {
-    const d = new Daemon(settings);
+    const d = new Daemon(settings, log);
     d.attach(proc);
     d.setState(DaemonState.Running);
     return d;
